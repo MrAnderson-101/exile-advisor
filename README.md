@@ -8,10 +8,17 @@ The early acts are forgiving. The wall comes later: a boss that suddenly flatten
 
 Press **Ctrl+C** on any item and get a verdict for *your* build: should you wear it, keep it, salvage it or sell it, and why, in plain English. It also builds your loot filter, tells you what to upgrade next and shows Boss Cards as you play. No typing, no build codes.
 
-<!-- Screenshots: add 2 or 3 here before launch, e.g.
-![Item verdict popup](docs/verdict.png)
-![Gear Goals panel](docs/gear-goals.png)
--->
+![Exile Advisor in game: Gear Goals on the left, an item verdict in the middle, the item in the game's inventory on the right](docs/in-game.jpg)
+
+<p align="center">
+  <img src="docs/verdict.jpg" alt="An item verdict: UPGRADE +20% vs your Body Armour, with the reasons stat by stat and resistances after the swap" width="40%">
+  &nbsp;
+  <img src="docs/gear-goals.jpg" alt="Gear Goals: what to fix first and the upgrade order by slot, with what to look for" width="38%">
+</p>
+
+<p align="center">
+  <img src="docs/main-window.jpg" alt="The main window and the welcome screen, which explains what the tool reads and how it stays within GGG's rules" width="70%">
+</p>
 
 Free and source-available. Playing with it on stream or video is always fine; selling it isn't (see [License](#license)).
 

@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [1.8.0-beta] - 2026-12-03
 
 ### Added
+- Screenshots in the README.
 - A small bent spoon in the main window's title plate. Hover over it, then click (click again to wake up).
 - **New look for the main window:** the same frame art as the overlays (skull crests, corner webs, title
   plate with your character and version) is now the window's border on Windows, with no Windows title bar:
