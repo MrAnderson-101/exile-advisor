@@ -1,0 +1,152 @@
+# Changelog
+
+All notable changes to Exile Advisor are listed here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [1.8.0-beta] - 2026-12-03
+
+### Added
+- A small bent spoon in the main window's title plate. Hover over it, then click (click again to wake up).
+- **New look for the main window:** the same frame art as the overlays (skull crests, corner webs, title
+  plate with your character and version) is now the window's border on Windows, with no Windows title bar:
+  drag it by the title plate, use the – and ✕ in the plate, and resize from the grip in the bottom corner. It
+  stays on the taskbar and in Alt+Tab. Settings → "Frame art as the window border" switches back to the
+  classic Windows border (with a dark title bar). Home is laid
+  out as cards: **Your character** with ✔/⚠ marks so problems stand out, **Quick keys** drawn as key caps,
+  and **Next up**, which shows Gear Goals' fix-first items and top slots at a glance. The window sizes itself
+  to fit its contents. The window fits the tab you're on (taller for Settings, snug for Home) until you resize it
+  yourself. A slider on Home makes this window see-through (down to 60%), so you can keep it open
+  over the game. Overlay opacity stays in Settings.
+- **"A learning aid, not an oracle":** the welcome window, README and How to tab now say plainly that
+  verdicts are estimates and can be wrong.
+- **Current area:** the area you're in and its area level, shown at the top of Gear Goals.
+- **Boss cards:** a short card when you enter a boss's area, with the attacks to watch for, what to bring
+  and a link to the community wiki. Cards for the reworked campaign arrive with the 1.0 update; the Tips tab
+  lists them, and you can add your own in `bosses.json` in your data folder.
+- **Death hints:** after 3 deaths in one area, a short tip on what usually helps.
+- **Session summary:** quick menu → This session shows time played, levels gained, areas visited, deaths,
+  items checked and the best upgrade found.
+- **Self-check** now reports the area read from the log.
+- The frame art's outer edges are now crisp, so there's no dark speckled halo around the frames and skulls
+  (most visible over light backgrounds), and no thin dark line under the bottom edge.
+- Fixed a see-through line down the right side of the frame at larger display scaling (200% and up),
+  and a few pinholes in the corners and skulls: some art pixels were exactly the see-through colour.
+- Short messages ("Overlay armed…", "copied" and so on) now show in the title plate for a few seconds
+  instead of a line above the tabs, so nothing jumps when they come and go. A newer message is never cleared
+  early by an older one.
+- **Exit from the quick menu:** Ctrl+Shift+E → Exit Exile Advisor, with a second click to confirm so a stray
+  click can't close it.
+- **The window's ✕ now hides it** instead of closing the tool, so your hotkeys and overlays keep working.
+  Bring it back from the quick menu, with an optional show/hide key (Settings → More hotkeys), or by starting
+  Exile Advisor again, which now shows the running copy instead of saying it's already running. Settings
+  can switch ✕ back to closing.
+- **One-click updates:** once a day the tool checks this project's GitHub Releases. When a newer version is
+  out, a card says so once, and **Update now** waits on the Home tab and in the quick menu. Clicking it
+  downloads the release from GitHub, verifies it against the SHA-256 checksum in the release notes, keeps a
+  copy of your current version, installs and restarts. It never updates without your click, and refuses a
+  download that can't be verified. Settings can turn the daily check off, or check right away.
+- **Safety, privacy and trust:** a new README section answering the hard questions up front (bans, "is it a
+  keylogger?", what it reads and writes, the complete list of sites it connects to, admin rights,
+  antivirus, checking your download, uninstalling), a matching "Is this safe?" page on the How to tab, and
+  SECURITY.md for private security reports.
+- **Test suite in the repo:** `python tests/test_all.py` runs over 100 checks on item parsing, scoring, the loot
+  filter, log reading, Boss Cards and the updater, with no extra packages.
+
+### Fixed
+- **Off-hands your weapon can't use are no longer recommended.** A shield checked by someone using a bow was
+  compared with their quiver and could come out as "UPGRADE, WEAR". Now shields, bucklers and foci with a bow
+  or another two-handed weapon, and quivers without a bow, say **Can't use this with your weapon** and why.
+- **Vendor searches now fit the game's search box.** The box only holds about 50 characters, so longer
+  searches were cut off partway through. Searches now use short pieces of item text (for example `cold r` for
+  Cold Resistance and `m li` for maximum Life), so up to 7 goals fit. "bow" no longer lights up crossbows,
+  and "level of all" is now your skill type (for example Projectile Skills). If a patch raises the limit,
+  Loot filter tab → "The game's search box holds" lets the search use the extra room.
+- **Lines the tool can't score are no longer silently ignored.** A line with no number in it (like "Always
+  Hits" or "Cannot be Frozen") used to be skipped without a word. Now any line it can't score shows on the
+  verdict as "⚠ Not scored, so judge it yourself", and SELL/DISENCHANT/SALVAGE advice says to check it first.
+- Newly scored: "Bow Attacks fire an additional Arrow", "Gain X% of Damage as Extra Fire/Cold/Lightning/Chaos
+  Damage", block chance, maximum resistances, minion life and life per hit. Minor utility lines (flask and charm
+  details, stun buildup, light radius and similar) are recognised and deliberately left out of the score.
+- The "worth crafting" check for plain white/blue items now also covers armour on a much newer base.
+- An item that needs far more Strength, Dexterity or Intelligence than anything you wear now says so (for
+  example the Dualstring Bow's 52 Dex), so you can check your character sheet before buying or crafting it.
+- Bows with a chance to fire an additional arrow (like the Dualstring Bow's "+50% Surpassing chance to fire an
+  additional Arrow") now get credit for it. Before, the line was ignored, so these bows scored too low.
+- A plain white or blue weapon on a much newer base (for example a level 28 bow against your level 11 one) is
+  now marked KEEP with a crafting note when it's already most of the way to your weapon with no mods. Before,
+  it was compared only against your weapon's total damage, mods included, and could be marked SELL.
+- Ctrl+C on an item you're already wearing no longer compares it with itself (which said SIDEGRADE and
+  suggested disenchanting it). It now says **You're wearing this**, with a WEARING badge, where that slot ranks
+  on Gear Goals and what to look for in your next upgrade there. A second copy of an item with different
+  rolls is still compared normally.
+- Quick menu → Exile Advisor window now brings the window up on the first click when it's open but behind
+  the game (it used to hide it, so a second click was needed). It only hides the window when it's already in
+  front.
+- The web ornament inside the bottom corners of every panel and popup was partly covered by the window's
+  contents. Windows now leave room for it, so the whole frame shows at every size.
+- Copied Self-check results and `error.log` no longer show your Windows user name, so they're safe to post
+  in a public bug report.
+- The README said GitHub was the tool's only web access; it now lists everything, including PyPI on first
+  start and Path of Building links you paste.
+
+### Changed
+- **Licence:** Exile Advisor is now free and source-available under the PolyForm Noncommercial License
+  1.0.0 instead of MIT. Using, studying, changing and sharing it stays free for any noncommercial purpose,
+  and playing with it on monetized streams and videos is explicitly allowed. Selling it or using it
+  commercially needs the author's permission. See LICENSE.
+- The game log is now followed as you play (only new lines, every few seconds) instead of only on a hotkey
+  press. Settings → "Follow the game log as I play" turns this off; boss cards and death hints each have
+  their own switch.
+
+## [1.7.1-beta] - 2026-11-29
+
+### Added
+- **Cosmetics in the quick menu:** where to find the cosmetics you own in game, plus one-click links to the
+  official shop and your shop watchlist (they open in your browser; Exile Advisor never handles your log-in).
+
+## [1.7.0-beta] - 2026-11-29
+
+First public beta, ahead of the Path of Exile 2 1.0 launch on December 11, 2026.
+
+### Added
+- **Item verdicts:** hover an item and press Ctrl+C to see UPGRADE / SIDEGRADE / DOWNGRADE against the
+  item you wear in that slot, with a plain-English reason, the stat-by-stat impact and your resistances
+  after the swap.
+- **Automatic build detection:** class, level and area come from the game's log file; weapon type, damage
+  type and defence type come from the gear you capture. No manual setup needed.
+- **Gear Goals panel:** what to fix first, which slot to upgrade next and what stats to look for.
+- **Action tags:** WEAR, KEEP, SALVAGE, DISENCHANT, SELL or IDENTIFY on every item.
+- **Crafting hints:** which currency to use next on items worth keeping, or a warning not to spend any.
+- **Rune socket potential:** what filling empty sockets would add.
+- **Vendor search:** search text for the vendor and stash search box, with presets (Smart, Resistances,
+  Life and defence, Damage, Weapon upgrade, Speed) and a custom search.
+- **Loot filter:** built on NeverSink's filter (downloaded on request, updated daily) or on any filter you
+  already use, such as Cyberion's or Pecham's, with your build's gear highlighted on top. Strictness
+  follows your level.
+- **Quick menu (Ctrl+Shift+E):** gear goals, full breakdown, hide overlays, vendor search, loot filter,
+  undo and the main window, at your mouse.
+- **Tips tab:** build-specific basics, general campaign strategy, class overviews and level reminders.
+- **Welcome / About window** explaining what the tool does and how it stays within GGG's third-party
+  tool policy.
+- **Themes:** 11 built-in colour themes, plus your own (Make my own, Load a theme file).
+- **Size setting** (80% to 150%) for TVs, monitors and laptops.
+- **Self-check:** tests hotkeys, the game log, the loot filter and the frame art on your PC.
+- **Backups:** daily automatic backup of your gear and settings, plus manual backup and restore.
+- **Set my level:** for levels gained on another platform (cross-progression), which this PC's log can't see.
+
+### Notes
+- Windows only. Requires Python 3.10+ (see the README for setup).
+- Not affiliated with or endorsed by Grinding Gear Games.
+
+## Pre-release development (versions 1.0 to 1.6, November 2026)
+
+Private testing builds, summarised:
+
+- **1.0 to 1.2:** core item scoring, auto-detected profile, Gear Goals, NeverSink-based loot filter,
+  crafting hints, Self-check, backups and restore.
+- **1.3:** quick menu; draggable panels; hotkeys that clashed with PoE2's own keys (G, H, M, F-keys)
+  moved into the menu.
+- **1.4:** vendor search presets, themes, How to tab, Size setting.
+- **1.5 to 1.6:** new frame art from the project's template; darker Grim Iron default theme; every window
+  draggable; re-checking an item with Ctrl+C no longer counts as equipping it.

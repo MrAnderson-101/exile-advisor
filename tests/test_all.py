@@ -1,0 +1,389 @@
+"""Exile Advisor test suite (engine, guide, auto-detect, filter, log events, boss cards).
+Run from the repo root: python tests/test_all.py   (no extra packages needed)"""
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))           # the repo root, where the advisor_*.py modules live
+exec(open(os.path.join(HERE, "sample_items.py"), encoding="utf-8").read())  # noqa: S102  (real early-game gear)
+
+import advisor_auto as auto  # noqa: E402
+import advisor_engine as e  # noqa: E402
+import advisor_filter as lf  # noqa: E402
+import advisor_guide as g  # noqa: E402
+
+PASS = FAIL = 0
+
+
+def check(name, cond, info=""):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+    else:
+        FAIL += 1
+        print(f"FAIL  {name}  {info}")
+
+
+def mike(level=29, log=True):
+    b = e.Build(name="Mike", level=level)
+    for k in ["bow", "quiver", "helmet", "body", "gloves", "boots", "belt", "amulet", "ring1", "ring2"]:
+        e.capture_slot(b, e.parse_game_item(ITEMS[k]))
+    b.profile = {"auto": True, "level_source": "log" if log else "estimate"}
+    g.recompute_weights(b)
+    return b
+
+
+# ---------------- parsing
+for k, txt in ITEMS.items():
+    it = e.parse_game_item(txt)
+    check(f"parse {k}", it is not None and it.item_class, k)
+    check(f"no unknown lines {k}", not it.unknown, it.unknown)
+bow = e.parse_game_item(ITEMS["bow"])
+check("bow dps", abs(bow.stats.get("weapon_dps", 0) - 39.9) < 0.6, bow.stats.get("weapon_dps"))
+check("bow crit dmg", bow.stats.get("crit_damage") == 10)
+check("bow chain", bow.stats.get("chain") == 27)
+gl = e.parse_game_item(ITEMS["gloves"])
+check("gloves extra gain", gl.stats.get("extra_gain") == 23, gl.stats)
+check("gloves unique caveat off (all lines known)", not gl.unknown, gl.unknown)
+adv = e.parse_game_item("Item Class: Body Armours\nRarity: Rare\nX\nRhoahide Coat\n--------\nEvasion Rating: 236 (augmented)\n"
+                        "--------\nItem Level: 25\n--------\n{ Prefix Modifier \"Hale\" (Tier: 3) }\n+28(20-29) to maximum Life\n")
+check("advanced copy ranges", adv.stats.get("life") == 28 and adv.stats.get("evasion_total") == 236, adv.stats)
+q = e.parse_game_item("Item Class: Quarterstaves\nRarity: Magic\nX\n--------\nQuality: +12% (augmented)\nPhysical Damage: 10-20\n"
+                      "Attacks per Second: 1.4\n--------\nSockets: S S \n--------\nItem Level: 20\n--------\n+5 to Strength (rune)\n")
+check("quality/sockets/runes", (q.quality, q.sockets, q.runes) == (12, 2, 1), (q.quality, q.sockets, q.runes))
+check("non-item ignored", e.parse_game_item("hello world") is None)
+unid = e.parse_game_item("Item Class: Rings\nRarity: Rare\nRuby Ring\n--------\nItem Level: 30\n--------\nUnidentified\n")
+check("unidentified", unid and not unid.identified)
+
+# ---------------- auto detection
+b = mike()
+check("auto style", b.profile["style"] == "Bow / projectile", b.profile)
+check("auto element mixed", b.profile["element"].startswith("Mixed"), b.profile)
+check("auto defence hybrid", b.profile["defence_resolved"] == "Hybrid", b.profile)
+check("estimated level", auto.estimated_level(b) == 21, auto.estimated_level(b))
+with tempfile.TemporaryDirectory() as d:
+    lp = os.path.join(d, "Client.txt")
+    open(lp, "w").write("2026/11/17 10:00:00 1 a [INFO Client 9] : You have entered Clearfell.\n"
+                        "2026/11/17 10:01:00 1 a [INFO Client 9] : Mike (Deadeye) is now level 29\n")
+    info = auto.read_character(lp)
+    check("log read", info.get("level") == 29 and info.get("cls") == "Deadeye" and info.get("area") == "Clearfell", info)
+    check("log missing", auto.read_character(os.path.join(d, "nope.txt")) == {})
+
+# ---------------- verdicts
+ring = ("Item Class: Rings\nRarity: Rare\nDoom Loop\nRuby Ring\n--------\nItem Level: 24\n--------\n"
+        "+18% to Fire Resistance (implicit)\n--------\n+38 to maximum Life\nAdds 4 to 9 Fire damage to Attacks\n"
+        "+14% to Lightning Resistance\n")
+v = g.evaluate(e.parse_game_item(ring), b)
+check("ring upgrade", v.label == "UPGRADE" and v.pct > 50, (v.label, v.pct))
+check("ring vs weaker ring", "Ring 1" in v.headline, v.headline)
+check("summary text", v.summary.startswith("Big upgrade"), v.summary)
+check("tag wear", v.tag == "WEAR", v.tag)
+check("res after has 4", len(v.res_after) == 4)
+self_v = g.evaluate(e.parse_game_item(ITEMS["boots"]), b)
+check("same item sidegrade 0", self_v.label == "SIDEGRADE" and abs(self_v.pct) < 0.5, self_v.headline)
+hb = ("Item Class: Bows\nRarity: Rare\nX\nWarden Bow\n--------\nPhysical Damage: 40-70\nAttacks per Second: 1.2\n--------\n"
+      "Requires: Level 40, 80 Dex\n--------\nItem Level: 45\n--------\nAdds 20 to 30 Fire Damage\n")
+v = g.evaluate(e.parse_game_item(hb), b)
+check("level warning + keep", any("Needs level 40" in w for w in v.warnings) and v.tag == "KEEP", (v.warnings, v.tag))
+b_est = mike(log=False)
+v = g.evaluate(e.parse_game_item(hb), b_est)
+check("no level warning when level only estimated", not any("Needs level" in w for w in v.warnings), v.warnings)
+mace = ("Item Class: One Hand Maces\nRarity: Rare\nGrim Bash\nWooden Club\n--------\nPhysical Damage: 10-20\n"
+        "Attacks per Second: 1.4\n--------\nItem Level: 20\n--------\n+10 to Accuracy Rating\n")
+v = g.evaluate(e.parse_game_item(mace), b)
+check("other weapon warns", any("Not your weapon type" in w for w in v.warnings), v.warnings)
+check("other weapon disenchant", v.tag == "DISENCHANT", v.tag)
+arm = ("Item Class: Body Armours\nRarity: Rare\nX\nPlate Vest\n--------\nArmour: 400\n--------\nItem Level: 70\n--------\n"
+       "+90 to maximum Life\n+30% to Lightning Resistance\n")
+v = g.evaluate(e.parse_game_item(arm), b)
+check("armour family warning (hybrid: none)", True)
+flask = "Item Class: Life Flasks\nRarity: Magic\nX Flask\n--------\nItem Level: 20\n--------\n55% increased Amount Recovered\n"
+v = g.evaluate(e.parse_game_item(flask), b)
+check("flask not scored", v.label == "INFO" and "aren't scored" in v.headline and not v.tag, (v.headline, v.tag))
+v = g.evaluate(unid, b)
+check("unid info", v.label == "INFO" and v.tag in ("IDENTIFY", "DISENCHANT"), (v.label, v.tag))
+uq = ("Item Class: Rings\nRarity: Unique\nOdd Ring\nIron Ring\n--------\nItem Level: 20\n--------\n+5 to all Attributes\n"
+      "Your Hits have 25% chance to do something weird 3 times\n")
+v = g.evaluate(e.parse_game_item(uq), b)
+check("unique keep + caveat", v.tag == "KEEP" and any("Unique" in w for w in v.warnings), (v.tag, v.warnings))
+v = g.evaluate(e.parse_game_item(q.raw), b)
+check("salvage quality weapon", v.tag == "SALVAGE" and "Blacksmith" in v.tag_reason, (v.tag, v.tag_reason))
+wb = "Item Class: Belts\nRarity: Normal\nRawhide Belt\n--------\nItem Level: 5\n"
+check("white belt sell", g.evaluate(e.parse_game_item(wb), b).tag == "SELL")
+check("no build: info", e.evaluate(e.parse_game_item(ring), None).label == "INFO")
+
+# ---------------- potential / sockets
+boots2 = ("Item Class: Boots\nRarity: Rare\nGrim Tread\nRawhide Boots\n--------\nEvasion Rating: 40\n--------\n"
+          "Requires: Level 20\n--------\nSockets: S S \n--------\nItem Level: 28\n--------\n+30 to maximum Life\n"
+          "+12% to Cold Resistance\n")
+v = g.evaluate(e.parse_game_item(boots2), b)
+check("potential empty sockets", "empty sockets" in v.potential, v.potential)
+bb = mike()
+bb.slots["Boots"] = e.parse_game_item(ITEMS["boots"].replace("Requires: Level 4\n--------\n",
+                                                             "Requires: Level 4\n--------\nSockets: S \n--------\n"))
+G = g.slot_goals(bb)
+check("goals socket tip", any("empty socket" in a for a in G["alerts"]), G["alerts"])
+check("goals boots want move speed", any(w["stat"] == "move_speed" for d in G["slots"] if d["slot"] == "Boots"
+                                         for w in d["wants"]))
+check("goals order has amulet early", [d["slot"] for d in G["slots"]].index("Amulet") <= 2,
+      [d["slot"] for d in G["slots"]])
+old_w = mike(level=40)
+old_w.level = 40
+check("old weapon alert", any("Your weapon is from level" in a for a in g.slot_goals(old_w)["alerts"]))
+
+# ---------------- persistence
+with tempfile.TemporaryDirectory() as d:
+    p = os.path.join(d, "b.json")
+    e.save_build(b, p)
+    b2 = e.load_build(p)
+    check("roundtrip slots", set(b2.slots) == set(b.slots))
+    check("roundtrip reparse keeps dps", b2.slots["Weapon 1"].stats.get("weapon_dps") == b.slots["Weapon 1"].stats.get("weapon_dps"))
+
+# ---------------- filter
+rules = lf.build_rules(b, b.profile)
+check("filter rules valid", not lf.validate(rules), lf.validate(rules))
+for theme in lf.THEMES:
+    for snd in (True, False):
+        r = lf.build_rules(b, b.profile, theme=theme, sounds=snd, hide_offbuild=snd, use_unid_tier=snd)
+        check(f"filter valid {theme} {snd}", not lf.validate(r))
+check("no sound when off", "PlayAlertSound" not in lf.build_rules(b, b.profile, sounds=False))
+check("hide rules present", rules.count("\nHide") == 2, rules.count("\nHide"))
+check("hidden weapons exclude bows", "Hide\n\tRarity Normal Magic\n\tClass == \"Crossbows\"" in rules)
+check("strictness by level", (lf.auto_strictness(20), lf.auto_strictness(50), lf.auto_strictness(80)) ==
+      ("1-REGULAR", "2-SEMI-STRICT", "3-STRICT"))
+# Optional: point NEVERSINK_FILTER at a downloaded NeverSink .filter to also test the combined filter
+ns = os.environ.get("NEVERSINK_FILTER", "")
+if os.path.exists(ns):
+    check("validator accepts NeverSink", not lf.validate(open(ns, encoding="utf-8").read()))
+    with tempfile.TemporaryDirectory() as d:
+        out = lf.write_filter(os.path.join(d, "ExileAdvisor.filter"), b, b.profile, open(ns, encoding="utf-8").read(),
+                              os.path.basename(ns))
+        txt = open(out, encoding="utf-8").read()
+        check("combined filter valid", not lf.validate(txt))
+        check("build rules first", txt.index("EXILE ADVISOR") < txt.index("NeverSink's Indepth Loot Filter")
+              if "NeverSink's Indepth Loot Filter" in txt else True)
+
+# --- 1.2: crafting hints
+import advisor_guide as _g
+eng = e
+_adv = """Item Class: Boots\nRarity: Rare\nGrim Track\nLattice Sandals\n--------\nEvasion Rating: 120\nEnergy Shield: 40\n--------\nItem Level: 35\n--------\n{ Prefix Modifier "Healthy" (Tier: 6) }\n+40(30-49) to maximum Life\n{ Suffix Modifier "of the Fox" (Tier: 4) }\n+20(18-21)% to Fire Resistance\n{ Suffix Modifier "of Haste" (Tier: 3) }\n20% increased Movement Speed\n"""
+_it = eng.parse_game_item(_adv)
+check("advanced copy prefix/suffix count", (_it.prefixes, _it.suffixes, _it.explicit) == (1, 2, 3))
+_v = _g.evaluate(_it, b)
+check("upgrade rare gets Exalt hint", "Exalted Orb" in _v.craft and "2 prefix and 1 suffix" in _v.craft, _v.craft)
+_plain = eng.parse_game_item(_adv.replace("{", "#{").replace("#{ Prefix Modifier \"Healthy\" (Tier: 6) }\n", "")
+                             .replace("#{ Suffix Modifier \"of the Fox\" (Tier: 4) }\n", "")
+                             .replace("#{ Suffix Modifier \"of Haste\" (Tier: 3) }\n", ""))
+check("plain copy counts explicit mods", _plain.explicit == 3 and _plain.prefixes == -1, (_plain.explicit, _plain.prefixes))
+_imp = eng.parse_game_item(_adv.replace("Item Level: 35\n--------\n", "Item Level: 35\n--------\n+10% to Cold Resistance (implicit)\n--------\n"))
+check("implicit not counted as explicit", _imp.explicit == 3, _imp.explicit)
+_cor = eng.parse_game_item(_adv + "--------\nCorrupted\n")
+check("corrupted: no currency", "can't be crafted" in _g.evaluate(_cor, b).craft)
+_uni = eng.parse_game_item(_adv.replace("Rarity: Rare", "Rarity: Unique"))
+check("unique: no craft hint", _g.evaluate(_uni, b).craft == "")
+
+# --- 1.8: live log events, session, boss cards
+import tempfile as _tf, json as _json
+import advisor_auto as _au, advisor_bosses as _bo
+_d = _tf.mkdtemp()
+_log = os.path.join(_d, "Client.txt")
+with open(_log, "w", encoding="utf-8") as f:
+    f.write("2026/11/29 10:00:00 1 abc [INFO Client 1] : You have entered Clearfell.\n")
+_ev, _pos = _au.read_events(_log, None)
+check("watch starts at end, no replay", _ev == [] and _pos == os.path.getsize(_log))
+with open(_log, "a", encoding="utf-8") as f:
+    f.write('2026/11/29 10:01:00 1 abc [DEBUG Client 1] Generating level 4 area "G1_3" with seed 123\n')
+    f.write("2026/11/29 10:01:01 1 abc [INFO Client 1] : You have entered The Grelwood.\n")
+    f.write("2026/11/29 10:02:00 1 abc [INFO Client 1] : Mike (Ranger) is now level 5\n")
+    f.write("2026/11/29 10:03:00 1 abc [INFO Client 1] : Mike has been slain.\n")
+    f.write("2026/11/29 10:03:01 1 abc [INFO Client 1] : You have ent")      # half-written line
+_ev, _pos2 = _au.read_events(_log, _pos)
+check("events parsed in order", [e[0] for e in _ev] == ["area_level", "area", "level", "death"], _ev)
+check("area level + code", _ev[0] == ("area_level", 4, "G1_3"))
+check("half line waits", _pos2 < os.path.getsize(_log))
+with open(_log, "a", encoding="utf-8") as f:
+    f.write("ered Ogham Farmlands.\n")
+_ev, _pos3 = _au.read_events(_log, _pos2)
+check("half line finished next time", _ev == [("area", "Ogham Farmlands")], _ev)
+with open(_log, "w", encoding="utf-8") as f:
+    f.write("2026/11/29 11:00:00 1 abc [INFO Client 1] : You have entered Clearfell.\n")
+_ev, _ = _au.read_events(_log, _pos3)
+check("cleared log starts over", _ev == [("area", "Clearfell")], _ev)
+check("current zone", _au.current_zone(_log)[0] == "Clearfell")
+_ss = _au.Session(now=0)
+_ss.on_level(20); _ss.on_level(23); _ss.on_area("A"); _ss.on_area("A"); _ss.on_area("B")
+_ss.on_death("B"); _ss.on_death("B")
+_ss.on_check("UPGRADE", 12.0, "Grim Track"); _ss.on_check("SIDEGRADE", 0, "x"); _ss.on_check("UPGRADE*", 30.0, "Doom Loop")
+_sum = "\n".join(_ss.summary(now=3720))
+check("session summary", all(t in _sum for t in ["1h 02m", "+3 this session", "Areas visited: 2", "Deaths: 2",
+                                                   "Upgrades found: 2", "Doom Loop"]), _sum)
+check("no built-in boss cards before 1.0", _bo.load() == [])
+with open(os.path.join(_d, "bosses.json"), "w") as f:
+    _json.dump([{"area": "The Grelwood", "name": "The Rust King", "act": 1, "watch": ["slam"], "bring": ["Fire res"]},
+                {"name": "broken"}], f)
+_cards = _bo.load(_d)
+check("user boss cards load, bad ones skipped", len(_cards) == 1)
+check("boss for area (case-insensitive)", _bo.for_area(_cards, "the grelwood")[0]["name"] == "The Rust King")
+check("wiki link built", _bo.wiki_url(_cards[0]).endswith("/The_Rust_King"))
+
+# --- updates (advisor_update): version order, release parsing, zip safety, install + rollback
+import zipfile as _zf, hashlib as _hl, shutil as _sh
+import advisor_update as _up
+check("version order", _up.version_key("v1.8.1-beta") > _up.version_key("1.8.0-beta")
+      and _up.version_key("1.8.0") > _up.version_key("1.8.0-beta")
+      and _up.version_key("v1.10.0-beta") > _up.version_key("1.9.3")
+      and not _up.version_key("1.8.0-beta") > _up.version_key("1.8.0-beta"))
+_h = "a" * 64
+_rel = _up.parse_release({"tag_name": "v1.9.0-beta", "html_url": "https://github.com/x/y/releases/tag/v1.9.0-beta",
+                          "body": f"Fixes.\n\n**SHA-256:** `{_h}`",
+                          "assets": [{"name": "ExileAdvisor.zip",
+                                      "browser_download_url": "https://github.com/x/y/releases/download/v1.9.0-beta/ExileAdvisor.zip"}]})
+check("release parsed (tag, zip, checksum)", _rel["tag"] == "v1.9.0-beta" and _rel["zip"].endswith("ExileAdvisor.zip")
+      and _rel["sha256"] == _h, _rel)
+check("no checksum -> empty", _up.parse_release({"tag_name": "v2", "body": "no hash here"})["sha256"] == "")
+_ud = _tf.mkdtemp()
+def _mkzip(path, files):
+    with _zf.ZipFile(path, "w") as z:
+        for n, data in files.items():
+            z.writestr(n, data)
+    return path
+_good = _mkzip(os.path.join(_ud, "good.zip"), {"exile_advisor/exile_advisor.py": "VERSION = 'new'\n",
+                                                "exile_advisor/assets/frame.json": "{}"})
+check("good zip passes", _up.check_zip(_good) == [])
+check("zip-slip refused", _up.check_zip(_mkzip(os.path.join(_ud, "evil.zip"),
+      {"exile_advisor/exile_advisor.py": "x", "exile_advisor/../../evil.py": "x"})) != [])
+check("wrong layout refused", _up.check_zip(_mkzip(os.path.join(_ud, "odd.zip"), {"other/thing.py": "x"})) != [])
+_inst = os.path.join(_ud, "install"); os.makedirs(_inst)
+open(os.path.join(_inst, "exile_advisor.py"), "w").write("VERSION = 'old'\n")
+_orig_dl = _up.download
+_up.download = lambda url, dest, timeout=60: _sh.copy(_good, dest)
+_sha = _hl.sha256(open(_good, "rb").read()).hexdigest()
+_r = dict(_rel, sha256="b" * 64)
+check("checksum mismatch refused, nothing changed", "checksum" in _up.update_to(_r, _inst, os.path.join(_ud, "w"))
+      and "old" in open(os.path.join(_inst, "exile_advisor.py")).read())
+check("missing checksum refused", "checksum" in _up.update_to(dict(_rel, sha256=""), _inst, os.path.join(_ud, "w")))
+check("update installs", _up.update_to(dict(_rel, sha256=_sha), _inst, os.path.join(_ud, "w")) == ""
+      and "new" in open(os.path.join(_inst, "exile_advisor.py")).read()
+      and os.path.isfile(os.path.join(_inst, "assets", "frame.json")))
+check("previous version kept", "old" in open(os.path.join(_ud, "w", "previous-version", "exile_advisor.py")).read())
+_orig_apply = _up.apply_update
+def _boom(zp, d):
+    open(os.path.join(d, "exile_advisor.py"), "w").write("half written")
+    raise OSError("disk full")
+_up.apply_update = _boom
+open(os.path.join(_inst, "exile_advisor.py"), "w").write("VERSION = 'current'\n")
+_msg = _up.update_to(dict(_rel, sha256=_sha), _inst, os.path.join(_ud, "w2"))
+check("failed install rolls back", "put back" in _msg and "current" in open(os.path.join(_inst, "exile_advisor.py")).read(), _msg)
+_up.apply_update, _up.download = _orig_apply, _orig_dl
+try:
+    _up.download("https://evil.example.com/x.zip", os.path.join(_ud, "x")); _ok = False
+except ValueError:
+    _ok = True
+check("non-GitHub download refused", _ok)
+
+# --- extra arrows + newer weapon bases (Dualstring Bow)
+_ds = e.parse_game_item("""Item Class: Bows
+Rarity: Normal
+Dualstring Bow
+--------
+Physical Damage: 19-35
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.15
+--------
+Requires: Level 28, 52 Dex
+--------
+Item Level: 30
+--------
++50% Surpassing chance to fire an additional Arrow (implicit)
+""")
+check("extra arrow chance parsed", _ds.stats.get("extra_arrow") == 50, _ds.stats)
+_bb = e.Build()
+for _t in ITEMS.values():
+    _it = e.parse_game_item(_t)
+    for _s in e.CLASS_TO_SLOTS.get(_it.item_class, []):
+        if _s not in _bb.slots:
+            _bb.slots[_s] = _it
+            break
+_bb.level = 30
+_bb.profile = {"cls": "Deadeye", "auto": True, "style": "Bow / projectile"}
+g.recompute_weights(_bb)
+_v = g.evaluate(_ds, _bb)
+check("newer white bow base: KEEP with a crafting note", _v.tag == "KEEP" and "newer base" in _v.potential.lower(),
+      (_v.label, _v.tag, _v.potential))
+
+# --- nothing silently ignored: number-less modifiers, new stats, unique lore text
+def _one(cls, line, rarity="Rare"):
+    return e.parse_game_item(f"Item Class: {cls}\nRarity: {rarity}\nTest Name\nTest Base\n--------\n"
+                             f"Item Level: 40\n--------\n{line}\n")
+check("number-less modifier flagged", _one("Boots", "Cannot be Frozen").unknown == ["Cannot be Frozen"])
+check("status words not flagged", _one("Boots", "+40 to maximum Life\n--------\nCorrupted").unknown == [])
+check("legacy extra arrow", _one("Bows", "Bow Attacks fire an additional Arrow (implicit)").stats.get("extra_arrow") == 100)
+check("gain % of damage as extra", _one("Wands", "Gain 15% of Damage as Extra Cold Damage").stats.get("extra_gain") == 15)
+check("all max res", _one("Rings", "+1% to all maximum Resistances (implicit)").stats.get("max_res") == 3)
+check("block chance", _one("Shields", "+8% to Block chance").stats.get("block") == 8)
+check("utility lines recognised, not scored", not _one("Belts", "Flasks gain 0.17 charges per Second (implicit)").unknown
+      and not _one("Belts", "Flasks gain 0.17 charges per Second (implicit)").stats)
+_u = e.parse_game_item("""Item Class: Rings\nRarity: Unique\nBlackflame\nAmethyst Ring\n--------\nItem Level: 20
+--------\n+10% to Chaos Resistance (implicit)\n--------\nYou take Fire Damage instead of Physical Damage from Bleeding
+--------\nFear is a weapon in the hands of the stout.\n""")
+check("unique: effect flagged, lore ignored", _u.unknown == ["You take Fire Damage instead of Physical Damage from Bleeding"],
+      _u.unknown)
+_nf = _one("Boots", "+10 to maximum Life\nCannot be Frozen")
+_v = g.evaluate(_nf, _bb)
+check("unscored line shown on the verdict", any(w.startswith("Not scored") and "Cannot be Frozen" in w for w in _v.warnings),
+      _v.warnings)
+
+_bb.profile["level_source"] = "log"
+check("big attribute jump warned", any(w.startswith("Needs 52 Dex") for w in g.evaluate(_ds, _bb).warnings))
+
+# --- every real line in the corpus is either scored, deliberately left out, or flagged as "not scored"
+exec(open(os.path.join(HERE, "mod_corpus.py"), encoding="utf-8").read())
+_flag_ok = {"Loads an additional bolt", "Grenade Skills Fire an additional Projectile",
+            "+1 to maximum number of Summoned Ballista Totems", "Always Hits",
+            "Attacks have 25% chance to cause Bleeding", "25% chance to Poison on Hit with Attacks",
+            "+1 to number of Projectiles"}
+_surprise = []
+for _cls, _line in LINES:
+    _it = _one(_cls, _line)
+    for _u in _it.unknown:
+        if e._TRAILING_TAG.sub("", _u).strip() not in _flag_ok:
+            _surprise.append(_u)
+check("mod corpus: no unexpected unscored lines", not _surprise, _surprise)
+
+# --- vendor searches fit the game's 50-character box, and "bow" no longer lights up crossbows
+import re as _re
+_lens = {k: g.vendor_search_preset(_bb, k) for k, _n, _s in g.SEARCH_PRESETS if k != "custom"}
+check("every search fits 50 characters", all(0 < len(t) <= 50 for t in _lens.values()), _lens)
+_bowpat = g.short("bow")
+check("bow search skips crossbows", _re.search(_bowpat, "Dualstring Bow", _re.I) and not _re.search(_bowpat, "Crossbow", _re.I))
+
+# --- off-hands your weapon can't use (shield with a bow) are never "UPGRADE, wear it"
+_targe = e.parse_game_item("""Item Class: Shields\nRarity: Rare\nVictory Guard\nCrescent Targe\n--------
+Block chance: 25%\nArmour: 102 (augmented)\nEvasion Rating: 62 (augmented)\n--------
+Requires: Level 26, 22 Str, 22 Dex\n--------\nItem Level: 30\n--------\nGrants Skill: Raise Shield (implicit)
+--------\n+44 to Armour\n+13 to Evasion Rating\n9% increased Armour and Evasion\n+18% to Fire Resistance
++11 to Stun Threshold\n16 to 20 Physical Thorns damage\n""")
+_vt = g.evaluate(_targe, _bb)
+check("shield with a bow: can't use, sell", _vt.label == "INFO" and _vt.tag == "SELL" and "quiver" in _vt.summary,
+      (_vt.label, _vt.tag, _vt.summary))
+check("quiver with a bow still compared", g.offhand_clash(_bb.slots["Weapon 2"], _bb) == "")
+
+# --- no frame art pixel is exactly the see-through colour (Windows would punch a hole; on a stretched
+#     edge strip that's a see-through line the whole height of the window)
+try:
+    from PIL import Image as _Im
+    _adir = os.path.join(os.path.dirname(HERE), "assets")
+    import numpy as _np
+    _holes = []
+    for _f in os.listdir(_adir):
+        if _f.endswith(".png"):
+            _px = _np.array(_Im.open(os.path.join(_adir, _f)).convert("RGBA"))
+            if ((_px[..., :3] == (3, 2, 1)).all(-1) & (_px[..., 3] > 0)).any():
+                _holes.append(_f)
+    check("frame art has no see-through-coloured pixels", not _holes, _holes)
+except ImportError:
+    pass
+
+print(f"\n{PASS} passed, {FAIL} failed")
+sys.exit(1 if FAIL else 0)

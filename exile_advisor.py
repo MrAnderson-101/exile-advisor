@@ -1,0 +1,4350 @@
+"""
+Exile Advisor - PoE2 build-aware upgrade overlay + loot filter generator.
+
+How it works in game:
+  Hover any item (ground, inventory, stash, VENDOR) and press Ctrl+C - the game
+  copies the item text. Exile Advisor sees it and pops a small verdict window
+  next to your cursor: UPGRADE / SIDEGRADE / DOWNGRADE vs the gear in that slot.
+
+Run PoE2 in "Windowed Fullscreen" so the overlay can draw on top.
+"""
+import os
+import re
+import json
+import math
+import queue
+import random
+import sys
+import threading
+import time
+import webbrowser
+import zipfile
+import tkinter as tk
+from tkinter import ttk, filedialog, messagebox, simpledialog
+import tkinter.font as tkfont
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import advisor_engine as eng  # noqa: E402
+import advisor_guide as guide  # noqa: E402
+import advisor_auto as auto  # noqa: E402
+import advisor_filter as lf  # noqa: E402
+import advisor_themes as th  # noqa: E402
+import advisor_bosses as bosses  # noqa: E402
+import advisor_update as upd  # noqa: E402
+
+try:
+    import keyboard  # passive global hotkey listener (never sends keys)
+except ImportError:
+    keyboard = None
+
+# COMPLIANCE NOTES (GGG third-party policy, pathofexile.com/developer/docs#policy):
+#  - Clipboard is read exactly ONCE, and only after YOU press the hotkey. Until then only Windows' clipboard
+#    change counter is watched (for about a second), never the clipboard's contents.
+#  - The hotkey is observed, never suppressed or replayed. This app sends no keys or clicks to the game.
+#  - No game memory or game-file access. In the game's folders it writes only its own separate .filter file.
+#  - The game's log (Client.txt) is read for level, class, area and deaths: only new lines, every few seconds.
+#  - No calls to GGG's APIs or trade site.
+CLIP_DELAY_MS = 180   # gives the game time to put the item text on the clipboard after Ctrl+C
+
+APP_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "ExileAdvisor")
+BUILD_PATH = os.path.join(APP_DIR, "build.json")
+SETTINGS_PATH = os.path.join(APP_DIR, "settings.json")
+def _documents_dir():
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(260)
+            ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf)   # CSIDL_PERSONAL
+            if buf.value:
+                return buf.value
+        except Exception:
+            pass
+    return os.path.join(os.path.expanduser("~"), "Documents")
+
+
+POE2_DIR = os.path.join(_documents_dir(), "My Games", "Path of Exile 2")
+SETUP_MINUTES = 30
+# Extra hotkeys: every one of them acts only on Exile Advisor itself, never on the game.
+EXTRA_HOTKEYS = [
+    ("app_hotkey", "ctrl+shift+e", "Quick menu (goals, hide, move, filter, vendor search…)", "menu"),
+    ("hideall_hotkey", "", "Hide all overlays (clean screen)", "hideall"),
+    ("undo_hotkey", "ctrl+shift+z", "Undo last gear change", "undo"),
+    ("search_hotkey", "ctrl+shift+v", "Copy my vendor search text (then Ctrl+V in a vendor's search box)", "search"),
+    ("filter_hotkey", "ctrl+shift+f", "Update my loot filter", "filter"),
+    ("move_hotkey", "", "Move overlays on / off", "move"),
+    ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
+]
+VERSION = "1.8.0-beta"
+INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
+ERROR_LOG = os.path.join(APP_DIR, "error.log")
+# NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
+NS_DIR = os.path.join(APP_DIR, "neversink")
+UNKNOWN_LOG = os.path.join(APP_DIR, "unknown_mods.txt")
+
+
+def log_error(where, exc_text):
+    try:
+        os.makedirs(APP_DIR, exist_ok=True)
+        with open(ERROR_LOG, "a", encoding="utf-8") as f:
+            f.write(redact_paths(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')}  v{VERSION}  {where}\n{exc_text}\n"))
+    except OSError:
+        pass
+
+
+def log_unknown(lines):
+    """Remember item lines I couldn't read, so they can be added in a later version. Returns how many were new."""
+    if not lines:
+        return 0
+    try:
+        seen = set()
+        if os.path.exists(UNKNOWN_LOG):
+            with open(UNKNOWN_LOG, encoding="utf-8") as f:
+                seen = {l.strip() for l in f}
+        new = [l for l in lines if l.strip() and l.strip() not in seen]
+        if new:
+            with open(UNKNOWN_LOG, "a", encoding="utf-8") as f:
+                f.write("\n".join(new) + "\n")
+        return len(new)
+    except OSError:
+        pass
+    return 0
+
+
+def clip_seq():
+    """Windows' clipboard change counter. It says *whether* the clipboard changed, not what's on it."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        return int(ctypes.windll.user32.GetClipboardSequenceNumber())
+    except Exception:
+        return None
+
+
+def foreground_title():
+    if sys.platform != "win32":
+        return ""
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        hwnd = u.GetForegroundWindow()
+        n = u.GetWindowTextLengthW(hwnd)
+        buf = ctypes.create_unicode_buffer(n + 1)
+        u.GetWindowTextW(hwnd, buf, n + 1)
+        return buf.value
+    except Exception:
+        return ""
+
+
+def open_folder(path):
+    try:
+        if sys.platform == "win32":
+            os.startfile(path)
+        else:
+            import subprocess
+            subprocess.Popen(["xdg-open", path])
+    except Exception:
+        pass
+MILESTONES = {
+    5: "★ Level 5! Ctrl+C anything you pick up: early upgrades are everywhere. Spend your passive points.",
+    15: "★ Level 15! Visit every vendor in town: paste your vendor search (Ctrl+Shift+V) and look for what lights up.",
+    25: "★ Level 25! Around now most players do their first Ascendancy trial: a big jump in power.",
+    35: "★ Level 35! Check you have a movement skill and that your main skill's gem is levelled up.",
+    10: "★ Level 10! Make sure your main skill has support gems in it, and check every weapon that drops.",
+    20: "★ Level 20! Check your resistances on the character sheet (C). Boots with movement speed are a big win.",
+    30: "★ Level 30! If your weapon is 10+ levels old, replacing it is your biggest damage boost. Use all your Spirit.",
+    40: "★ Level 40! Resistance penalties grow as you progress: keep fire, cold and lightning close to 75%.",
+    50: "★ Level 50! Re-check resistances and life. Glance at the Tips tab for your build.",
+    60: "★ Level 60! Endgame is close: press 'Make my loot filter' again, it switches to a stricter filter for you.",
+    70: "★ Level 70! Start adding chaos resistance where you can.",
+    80: "★ Level 80! Big upgrades now usually come from trading or crafting: Gear Goals shows what to look for.",
+    90: "★ Level 90! Nice. Every point of life and resistance still counts.",
+}
+
+# ---------------------------------------------------------------------------
+# PoE2-style look: near-black tooltip panels, bronze trim, parchment-gold text,
+# rarity-coloured item names, blue mod lines, serif type.
+# ---------------------------------------------------------------------------
+BG = "#0d0b09"          # tooltip black
+BG2 = "#1a1510"         # raised panel
+BG3 = "#241d15"         # buttons / tabs
+BRONZE = "#7a6141"      # frame trim
+BRONZE_DIM = "#4a3b28"  # separators
+GOLD = "#c8a96b"        # headings
+TEXT = "#d6ccb4"        # parchment body text
+DIM = "#8a7f6a"
+MOD_BLUE = "#8888ff"    # mod lines, like the game
+FG = TEXT
+RARITY = {"Normal": "#c8c8c8", "Magic": "#8888ff", "Rare": "#ffff77", "Unique": "#af6025",
+          "Gem": "#1ba29b", "Currency": "#aa9e82"}
+COLORS = {"UPGRADE": "#8fcf7f", "UPGRADE*": "#e2c46a", "SIDEGRADE": "#bdb4a4",
+          "DOWNGRADE": "#d9645a", "INFO": GOLD, "WORN": "#9cc3e6"}
+UP, DOWN, WARN = "#8fcf7f", "#d9645a", "#e2c46a"
+TAG_COLORS = {"WEARING": ("#14202c", "#9cc3e6"), "WEAR": ("#0f2a0f", "#7fd36b"), "KEEP": ("#2a220c", "#e6c25a"), "IDENTIFY": ("#2a220c", "#e6c25a"),
+              "SALVAGE": ("#0c2229", "#6fd0e6"), "DISENCHANT": ("#24121a", "#d98aa8"), "SELL": ("#241414", "#c98a7a")}
+
+
+def tag_badge(parent, v, wrap):
+    """Coloured action badge: WEAR / KEEP / SALVAGE / DISENCHANT / SELL, with the reason under it."""
+    if not v.tag:
+        return
+    bg, fg = TAG_COLORS.get(v.tag, (BG2, TEXT))
+    row = tk.Frame(parent, bg=BG)
+    row.pack(pady=(6, 0))
+    tk.Label(row, text=f"  {v.tag}  ", fg=fg, bg=bg, font=(F, 10, "bold"),
+             highlightthickness=1, highlightbackground=fg).pack(side="left")
+    tk.Label(row, text="  " + v.tag_reason, fg=fg, bg=BG, font=(F, 9), wraplength=wrap, justify="left").pack(side="left")
+FIELD = "#080706"       # text boxes
+RULE = "#3b3226"        # divider lines
+FAINT = "#5a4f40"       # small print
+HOVER = "#2a1830"       # menu row under the mouse
+# Overlay accent (popup + panel): magenta
+MAGENTA = "#e03ce0"
+MAGENTA_SOFT = "#c968d6"
+MAGENTA_DIM = "#5e1d60"
+OV_BAND = "#1a0c1b"     # magenta-tinted name plate / title band
+
+F = "Georgia"           # replaced at start-up by the best serif installed
+MONO = "Consolas"
+SERIF_CHOICES = ["Fontin SmallCaps", "Fontin", "Palatino Linotype", "Book Antiqua", "Georgia", "Times New Roman"]
+
+
+_PALETTE_MAP = {"bg": "BG", "bg2": "BG2", "bg3": "BG3", "field": "FIELD", "trim": "BRONZE", "trim_dim": "BRONZE_DIM",
+                "heading": "GOLD", "text": "TEXT", "dim": "DIM", "faint": "FAINT", "rule": "RULE", "mods": "MOD_BLUE",
+                "accent": "MAGENTA", "accent_soft": "MAGENTA_SOFT", "accent_dim": "MAGENTA_DIM", "band": "OV_BAND",
+                "title": "TITLE_COL", "title_glow": "TITLE_GLOW", "hover": "HOVER"}
+
+
+def apply_palette(pal: dict):
+    """Switch every themeable colour. Windows built after this use the new colours."""
+    g = globals()
+    for k, name in _PALETTE_MAP.items():
+        if k in pal:
+            g[name] = pal[k]
+    g["FG"] = g["TEXT"]
+    COLORS["INFO"] = g["GOLD"]
+
+
+def pick_fonts(root):
+    global F
+    from tkinter import font as tkfont
+    have = set(tkfont.families(root))
+    F = next((f for f in SERIF_CHOICES if f in have), "TkDefaultFont")
+
+
+def rarity_color(item):
+    return RARITY.get((item.rarity or "").title(), TEXT)
+
+
+def separator(parent, padx=12, pady=(8, 4)):
+    """Thin rule with a small diamond in the middle, like the game's tooltip dividers."""
+    row = tk.Frame(parent, bg=BG)
+    row.pack(fill="x", padx=padx, pady=pady)
+    tk.Frame(row, bg=RULE, height=1).pack(side="left", fill="x", expand=True, pady=6)
+    tk.Label(row, text="◆", fg=MAGENTA, bg=BG, font=(F, 6)).pack(side="left", padx=4)
+    tk.Frame(row, bg=RULE, height=1).pack(side="left", fill="x", expand=True, pady=6)
+
+
+# ---------------------------------------------------------------------------
+# Ornate gothic frame: iron moulding, amber title plate, skull crests top and bottom.
+# Frame corners, edge strips and skull crests come from tools/extract_frame_art.py (assets/, several sizes);
+# title glow and corner brackets are drawn so they stretch to any size.
+# ---------------------------------------------------------------------------
+ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+KEY = "#030201"                 # colour made fully transparent on Windows
+_IMG = {}
+# moulding profile, outside -> inside (dark iron)
+MOULD = ["#0a0805", "#2a2620", "#7a7266", "#4c463b", "#26231c", "#0b0906", "#3a3428", "#14110c"]
+CORNER_PLATE = 18
+SCALE = 1.0                      # set at start-up from the screen's DPI
+
+
+BASE_SCALE = 1.0                 # from the screen's DPI
+BASE_TK_SCALING = None
+UI_SIZE = 100                    # the Size setting, in %
+
+
+def px(n):
+    return int(round(n * SCALE))
+
+
+def set_ui_size(root, pct):
+    """Scale everything (text, panels, frame art) by the Size setting on top of Windows' display scaling."""
+    global SCALE, BASE_TK_SCALING, UI_SIZE
+    UI_SIZE = max(70, min(160, int(pct)))
+    if BASE_TK_SCALING is None:
+        BASE_TK_SCALING = float(root.tk.call("tk", "scaling"))
+    SCALE = BASE_SCALE * UI_SIZE / 100
+    root.tk.call("tk", "scaling", BASE_TK_SCALING * UI_SIZE / 100)
+    _IMG.clear()
+
+
+TITLE_H = 30
+TITLE_COL = "#e3ad7e"           # peach-gold title text
+TITLE_GLOW = "#7a3a10"
+
+
+_IMG_ERR = {}
+ART_FILES = ["crest_top.png", "crest_bottom.png", "frame_tl.png", "frame_tr.png", "frame_bl.png", "frame_br.png",
+             "edge_t.png", "edge_b.png", "edge_l.png", "edge_r.png", "frame.json"]
+
+
+ART_SIZES = [100, 125, 150, 175, 200, 250, 300]
+_FRAME_META = {}
+
+
+def _art_pct():
+    want = SCALE * 100
+    return min(ART_SIZES, key=lambda p: abs(p - want))
+
+
+def ims_ok():
+    return all(_img(f"frame_{k}.png") for k in ("bl", "br"))
+
+
+def frame_metrics():
+    """Measurements of the frame art at the size in use (from assets/frame.json)."""
+    pct = _art_pct()
+    if "sizes" not in _FRAME_META:
+        try:
+            with open(os.path.join(ASSET_DIR, "frame.json"), encoding="utf-8") as f:
+                _FRAME_META.update(json.load(f))
+        except (OSError, ValueError):
+            _FRAME_META["sizes"] = {}
+    fm = _FRAME_META["sizes"].get(str(pct))
+    if fm:
+        return fm
+    return {"margin": px(12), "side_l": px(8), "side_r": px(8), "side_t": px(9), "side_b": px(8),
+            "corner": px(58), "crest_top": {"anchor_x": 0, "anchor_y": 0}, "crest_bottom": {"anchor_x": 0, "anchor_y": 0}}
+
+
+def _art_file(name):
+    """The pre-drawn size of an art file closest to the current scale (crisp at any display scaling)."""
+    pct = _art_pct()
+    stem = name[:-4]
+    path = os.path.join(ASSET_DIR, f"{stem}@{pct}.png") if pct != 100 else os.path.join(ASSET_DIR, name)
+    return path if os.path.exists(path) else os.path.join(ASSET_DIR, name)
+
+
+def _img(name):
+    if name not in _IMG:
+        try:
+            _IMG[name] = tk.PhotoImage(file=_art_file(name))
+        except (tk.TclError, OSError) as e:
+            _IMG[name] = None
+            _IMG_ERR[name] = str(e)
+    return _IMG[name]
+
+
+def check_art():
+    """Returns a list of problems loading the frame art (empty list = all good)."""
+    probs = []
+    if not os.path.isdir(ASSET_DIR):
+        return [f"The 'assets' folder is missing. It must sit next to exile_advisor.py:\n{ASSET_DIR}"]
+    for n in ART_FILES:
+        if not os.path.exists(os.path.join(ASSET_DIR, n)):
+            probs.append(f"Missing file: assets\\{n}")
+        elif n.endswith(".png") and _img(n) is None:
+            probs.append(f"Couldn't load assets\\{n}: {_IMG_ERR.get(n, '?')}")
+    return probs
+
+
+def overlay_alpha(settings, floor=0.25):
+    try:
+        a = float(settings.get("overlay_alpha", 0.7))
+    except (TypeError, ValueError):
+        a = 0.7
+    return max(floor, min(1.0, a))
+
+
+def _mix(c1, c2, t):
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+class OrnateWindow:
+    """Borderless always-on-top window. Fill .body, then call finalize()."""
+
+    def __init__(self, root):
+        self.root = root
+        self.w = tk.Toplevel(root)
+        self.w.overrideredirect(True)
+        self.w.attributes("-topmost", True)
+        self.w.configure(bg=KEY)
+        try:
+            self.w.attributes("-transparentcolor", KEY)   # Windows: everything outside the frame is see-through
+        except tk.TclError:
+            pass
+        self.c = tk.Canvas(self.w, bg=KEY, highlightthickness=0, bd=0)
+        self.c.pack()
+        self.body = tk.Frame(self.c, bg=BG)
+        self._win_id = None
+
+    def clear(self):
+        for ch in self.body.winfo_children():
+            ch.destroy()
+
+    def enable_drag(self, on_moved, on_click=None):
+        """Drag the window by its frame/title. on_moved(x, y) is called when you let go."""
+        start = {}
+
+        def press(e):
+            start["dx"], start["dy"] = e.x_root - self.w.winfo_x(), e.y_root - self.w.winfo_y()
+            start["x0"], start["y0"] = e.x_root, e.y_root
+            self.moved = False
+            self.pressed = e.widget
+
+        def move(e):
+            if start:
+                if abs(e.x_root - start["x0"]) + abs(e.y_root - start["y0"]) > 4:
+                    self.moved = True
+                self.w.geometry(f"+{e.x_root - start['dx']}+{e.y_root - start['dy']}")
+
+        def release(e):
+            if start:
+                if self.moved:
+                    on_moved(self.w.winfo_x(), self.w.winfo_y())
+                elif on_click:
+                    on_click()
+                start.clear()
+        # Bound on the window itself: every label inside (even ones added later) carries the window's
+        # binding tag, so you can grab the panel anywhere, not just its frame.
+        self.w.bind("<ButtonPress-1>", press)
+        self.w.bind("<B1-Motion>", move)
+        self.w.bind("<ButtonRelease-1>", release)
+
+    def finalize(self, title, sub="", title_color=None, min_w=320, center=False):
+        """Lay the window out: frame corners and stretched edge strips from the art, skull crests top and
+        bottom, a dark title bar, then the body inside."""
+        title_color = title_color or TITLE_COL
+        c = self.c
+        self.body.update_idletasks()
+        fm = frame_metrics()
+        m, L, R, T, B = fm["margin"], fm["side_l"], fm["side_r"], fm["side_t"], fm["side_b"]
+        ct, cb = _img("crest_top.png"), _img("crest_bottom.png")
+        cta, cba = fm["crest_top"], fm["crest_bottom"]
+        TOP_PAD = max(m, cta["anchor_y"] if ct else m)
+        BOT_PAD = max(m, (cb.height() - cba["anchor_y"]) if cb else m)
+        bw = max(self.body.winfo_reqwidth(), min_w - 2 * m - L - R)
+        bh = self.body.winfo_reqheight()
+        W = bw + 2 * m + L + R
+        has_plate = "title_y0" in fm                # new art: the title plate is part of the top strip
+        TH = 0 if has_plate else px(TITLE_H)
+        # leave room above the bottom edge for the bottom skull's dome (the body would cover it)
+        dome = fm["crest_bottom"].get("dome", 0) if cb else 0
+        # ...and for the web ornament inside both bottom corners (the body is opaque and would hide it)
+        web = fm.get("web_h", 0) if ims_ok() else 0
+        bottom_room = max(px(8), dome - B + px(3), web + px(6))
+        H = TOP_PAD + T + TH + bh + bottom_room + B + BOT_PAD
+        c.delete("all")
+        c.configure(width=W, height=H)
+        x0, y0 = m, TOP_PAD                          # outer edge of the frame
+        x1, y1 = W - m, H - BOT_PAD                  # first pixel past the frame
+        ix0, iy0, ix1, iy1 = x0 + L, y0 + T, x1 - R, y1 - B
+        # inside
+        c.create_rectangle(ix0, iy0, ix1, iy1, fill=BG, outline="")
+        if has_plate:
+            ty0, ty1 = y0 + fm["title_y0"], y0 + fm["title_y1"]
+            tx0, tx1 = x0 + fm["title_x_l"], x1 - fm["title_x_r"]
+            body_y = iy0 + px(4)
+        else:                                        # older art: draw a title bar
+            ty0, ty1 = iy0, iy0 + TH
+            tx0, tx1 = ix0, ix1
+            for i in range(TH):
+                t = i / max(1, TH - 1)
+                glow = 0.85 * (1 - abs(t - 0.62) / 0.62) ** 1.4
+                c.create_line(ix0, ty0 + i, ix1, ty0 + i, fill=_mix(BG2, TITLE_GLOW, max(0.0, glow)))
+            c.create_line(ix0, ty1, ix1, ty1, fill=BRONZE_DIM)
+            body_y = ty1 + px(4)
+        # frame: edge strips stretched along each side, corners on top
+        self._keep = []
+        ims = {k: _img(f"{k}.png") for k in ("edge_t", "edge_b", "edge_l", "edge_r",
+                                               "frame_tl", "frame_tr", "frame_bl", "frame_br")}
+        if all(ims.values()):
+            span_w, span_h = max(1, x1 - x0), max(1, y1 - y0)
+            et, eb = ims["edge_t"].zoom(span_w, 1), ims["edge_b"].zoom(span_w, 1)
+            el, er = ims["edge_l"].zoom(1, span_h), ims["edge_r"].zoom(1, span_h)
+            self._keep += [et, eb, el, er]
+            self.w._ea_images = self._keep        # the window must hold these, or Python frees them
+            c.create_image(x0, y0 - m, image=et, anchor="nw")
+            c.create_image(x0, y1 + m, image=eb, anchor="sw")
+            c.create_image(x0 - m, y0, image=el, anchor="nw")
+            c.create_image(x1 + m, y0, image=er, anchor="ne")
+            c.create_image(x0 - m, y0 - m, image=ims["frame_tl"], anchor="nw")
+            c.create_image(x1 + m, y0 - m, image=ims["frame_tr"], anchor="ne")
+            c.create_image(x0 - m, y1 + m, image=ims["frame_bl"], anchor="sw")
+            c.create_image(x1 + m, y1 + m, image=ims["frame_br"], anchor="se")
+        else:                                        # art missing: a plain iron border
+            for i, col in enumerate(MOULD):
+                c.create_rectangle(x0 + i, y0 + i, x1 - i - 1, y1 - i - 1, outline=col)
+        # skull crests
+        if ct:
+            c.create_image(W // 2 - cta["anchor_x"], y0 - cta["anchor_y"], image=ct, anchor="nw")
+        if cb:
+            c.create_image(W // 2 - cba["anchor_x"], y1 - cba["anchor_y"], image=cb, anchor="nw")
+        # title: left-aligned caps with the subtitle on the right, or centred (popups, menus)
+        ty = (ty0 + ty1) // 2
+        if center:
+            c.create_text(W // 2 + 1, ty + 1, text=title, fill="#000000", font=(F, 11, "bold"))
+            c.create_text(W // 2, ty, text=title, fill=title_color, font=(F, 11, "bold"))
+        else:
+            c.create_text(tx0 + px(9), ty + 1, text=title, anchor="w", fill="#000000", font=(F, 12, "bold"))
+            c.create_text(tx0 + px(8), ty, text=title, anchor="w", fill=title_color, font=(F, 12, "bold"))
+            if sub:
+                c.create_text(tx1 - px(8), ty, text=sub, anchor="e", fill=TEXT, font=(F, 9))
+        c.create_window(ix0, body_y, window=self.body, anchor="nw", width=bw)
+        c.configure(height=H)
+        return W, H
+
+
+class Overlay:
+    """Small verdict box next to the cursor."""
+
+    def __init__(self, root, settings):
+        self.root = root
+        self.settings = settings
+        self.win = None
+        self.hide_job = None
+
+    def show(self, item, v: eng.Verdict):
+        self.hide()
+        ow = OrnateWindow(self.root)
+        w, b = ow.w, ow.body
+        try:
+            w.attributes("-alpha", overlay_alpha(self.settings, floor=0.7))   # popup stays readable
+        except tk.TclError:
+            pass
+        tk.Label(b, text=v.headline, fg=COLORS.get(v.label, TEXT), bg=BG, justify="center",
+                 wraplength=px(380), font=(F, 15, "bold")).pack(padx=12, pady=(8, 0))
+        if v.summary:
+            tk.Label(b, text=v.summary, fg=TEXT, bg=BG, font=(F, 10, "italic"), wraplength=px(380),
+                     justify="center").pack(padx=12, pady=(2, 0))
+        tag_badge(b, v, px(300))
+        if v.potential:
+            tk.Label(b, text="✦ " + v.potential, fg=MAGENTA_SOFT, bg=BG, font=(F, 9, "bold"), wraplength=px(380),
+                     justify="center").pack(padx=12, pady=(4, 0))
+        if getattr(v, "craft", ""):
+            tk.Label(b, text="⚒ " + v.craft, fg=GOLD, bg=BG, font=(F, 9), wraplength=px(380),
+                     justify="center").pack(padx=12, pady=(4, 0))
+        if v.compared_to:
+            tk.Label(b, text=f"compared with what I think you wear: {v.compared_to}", fg=DIM, bg=BG,
+                     font=(F, 8, "italic"), wraplength=px(380)).pack(padx=12)
+        if v.gains or v.losses:
+            separator(b, pady=(6, 2))
+            for g in v.gains:
+                tk.Label(b, text="▲ " + g, fg=UP, bg=BG, font=(F, 10)).pack(padx=16, anchor="w")
+            for l in v.losses:
+                tk.Label(b, text="▼ " + l, fg=DOWN, bg=BG, font=(F, 10)).pack(padx=16, anchor="w")
+        if v.warnings:
+            separator(b, pady=(6, 2))
+            for wa in v.warnings:
+                tk.Label(b, text="⚠ " + wa, fg=WARN, bg=BG, font=(F, 9, "bold"),
+                         wraplength=px(380), justify="left").pack(padx=16, anchor="w")
+        tk.Label(b, text="click to close", fg=FAINT, bg=BG, font=(F, 8)).pack(pady=(6, 2))
+        W, H = ow.finalize(item.display[:46], title_color=rarity_color(item), min_w=px(340), center=True)
+        # drag it anywhere to move it; a plain click closes it
+        ow.enable_drag(lambda x, y: None, on_click=self.hide)
+        w.update_idletasks()
+        x = self.root.winfo_pointerx() + 24
+        y = self.root.winfo_pointery() - 40
+        sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+        if x + W > sw:
+            x = self.root.winfo_pointerx() - W - 24
+        y = max(0, min(y, sh - H - 40))
+        w.geometry(f"+{x}+{y}")
+        no_focus_steal(w)   # don't pull focus away from the game
+        self.win = w
+        secs = int(self.settings.get("overlay_seconds", 8))
+        self.hide_job = self.root.after(secs * 1000, self.hide)
+
+    def hide(self):
+        if self.hide_job:
+            self.root.after_cancel(self.hide_job)
+            self.hide_job = None
+        if self.win is not None:
+            self.win.destroy()
+            self.win = None
+
+
+class Card:
+    """A small framed note that isn't about an item: boss cards, death hints, the session summary.
+    It opens where you last dragged it (top middle at first), never takes focus, and closes on a
+    click or after a while. A line marked as a link opens in your browser when clicked."""
+
+    def __init__(self, root, settings, save_cb=None):
+        self.root = root
+        self.settings = settings
+        self.save_cb = save_cb
+        self.win = None
+        self.job = None
+
+    def show(self, title, lines, sub="", secs=14, link=None):
+        """lines: (text, colour) or (text, colour, bold); "---" is a divider. link: (text, url or function)."""
+        self.hide()
+        ow = OrnateWindow(self.root)
+        w, b = ow.w, ow.body
+        try:
+            w.attributes("-alpha", overlay_alpha(self.settings, floor=0.75))
+        except tk.TclError:
+            pass
+        wl = px(380)
+        for ln in lines:
+            if ln == "---" or ln[0] == "---":
+                separator(b, pady=(6, 2))
+                continue
+            text, fg, *bold = ln
+            tk.Label(b, text=text, fg=fg, bg=BG, font=(F, 10, "bold") if bold and bold[0] else (F, 10),
+                     wraplength=wl, justify="left", anchor="w").pack(fill="x", padx=16, pady=(2, 0))
+        link_lab = None
+        if link:
+            link_lab = tk.Label(b, text="↗ " + link[0], fg=MOD_BLUE, bg=BG, font=(F, 9, "underline"), cursor="hand2")
+            link_lab.pack(pady=(8, 0))
+        tk.Label(b, text="click to close · drag to move", fg=FAINT, bg=BG, font=(F, 8)).pack(pady=(6, 2))
+        ow.finalize(title, sub, min_w=px(340), center=True)
+
+        def clicked():
+            hit = link_lab is not None and getattr(ow, "pressed", None) is link_lab
+            self.hide()
+            if hit:
+                link[1]() if callable(link[1]) else webbrowser.open(link[1])
+
+        def moved(x, y):
+            self.settings["pos_card"] = [x, y]
+            if self.save_cb:
+                self.save_cb()
+        ow.enable_drag(moved, on_click=clicked)
+        w.update_idletasks()
+        sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+        pos = self.settings.get("pos_card")
+        if pos:
+            x, y = int(pos[0]), int(pos[1])
+        else:
+            x, y = (sw - w.winfo_width()) // 2, int(sh * 0.08)
+        x, y = max(0, min(x, sw - 80)), max(0, min(y, sh - 80))
+        w.geometry(f"+{x}+{y}")
+        no_focus_steal(w)
+        self.win = w
+        self.job = self.root.after(int(secs * 1000), self.hide)
+
+    def hide(self):
+        if self.job:
+            self.root.after_cancel(self.job)
+            self.job = None
+        if self.win is not None:
+            self.win.destroy()
+            self.win = None
+
+
+def no_focus_steal(win, click_through=False):
+    """Windows: show the window without taking focus away from the game.
+    click_through=True also lets mouse clicks pass through to the game."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        win.update_idletasks()
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetParent(win.winfo_id()) or win.winfo_id()
+        GWL_EXSTYLE = -20
+        WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x00000080, 0x08000000
+        WS_EX_LAYERED, WS_EX_TRANSPARENT = 0x00080000, 0x00000020
+        style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+        if click_through:
+            style |= WS_EX_LAYERED | WS_EX_TRANSPARENT
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+    except Exception:
+        pass
+
+
+def _L(parent, text, fg=TEXT, font=None, **kw):
+    return tk.Label(parent, text=text, fg=fg, bg=kw.pop("bg", BG), font=font or (F, 9),
+                    anchor="w", justify="left", **kw)
+
+
+def _section(b, title):
+    separator(b, padx=14, pady=(8, 0))
+    tk.Label(b, text=title, fg=MAGENTA_SOFT, bg=BG, font=(F, 10, "bold")).pack(padx=14)
+
+
+def _default_pos(w, which):
+    sh = w.winfo_screenheight()
+    if which == "goals":
+        return (px(12), int(sh * 0.12))
+    return (px(12) + px(GoalsPanel.WIDTH) + px(40), int(sh * 0.12))
+
+
+def _place(panel, key, default):
+    x, y = panel.settings.get(key) or default
+    sw, sh = panel.ow.w.winfo_screenwidth(), panel.ow.w.winfo_screenheight()
+    x, y = max(0, min(int(x), sw - 80)), max(0, min(int(y), sh - 80))
+    panel.ow.w.geometry(f"+{x}+{y}")
+
+
+def _finish_open(panel, key):
+    """Opacity, click-through, and drag-to-move when 'Move overlays' is ticked."""
+    w = panel.ow.w
+    try:
+        w.attributes("-alpha", overlay_alpha(panel.settings))
+    except tk.TclError:
+        pass
+    moving = panel.settings.get("move_mode", False) or not panel.settings.get("panel_clickthrough", False)
+    if moving:
+        def saved(x, y):
+            panel.settings[key] = [x, y]
+            if panel.save_cb:
+                panel.save_cb()
+        panel.ow.enable_drag(saved)
+    no_focus_steal(w, click_through=not moving)
+
+
+class Dashboard:
+    """Full see-through panel, toggled by its own hotkey. Shows the WHY behind a verdict."""
+    WIDTH = 470
+
+    def __init__(self, root, settings):
+        self.root = root
+        self.settings = settings
+        self.ow = None
+        self.save_cb = None
+        self.best = {}             # slot -> (pct, item display, rarity colour) for the current area
+        self.history = []          # (label, pct, item display, rarity colour)
+        self.last = None           # (item, verdict)
+
+    @property
+    def win(self):
+        return self.ow.w if self.ow else None
+
+    @property
+    def visible(self):
+        return self.ow is not None
+
+    def toggle(self, build):
+        if self.visible:
+            self.ow.w.destroy()
+            self.ow = None
+        else:
+            self._open(build)
+
+    def record(self, item, v, build):
+        self.last = (item, v)
+        self.history.insert(0, (v.label, v.pct, item.display, rarity_color(item), v.tag))
+        del self.history[10:]
+        if self.visible:
+            self._render(build)
+
+    def _open(self, build):
+        self.ow = OrnateWindow(self.root)
+        self._render(build)
+        _finish_open(self, "pos_panel")
+
+    def _render(self, build):
+        ow = self.ow
+        ow.clear()
+        b = ow.body
+        wl = px(self.WIDTH - 60)
+        if not self.last:
+            _L(b, "Hover an item in game and press Ctrl+C.\nThe full breakdown appears here.",
+               DIM, (F, 11, "italic")).pack(fill="x", padx=14, pady=14)
+        else:
+            item, v = self.last
+            _L(b, item.display, rarity_color(item), (F, 12, "bold"), wraplength=wl).pack(fill="x", padx=14, pady=(6, 0))
+            _L(b, v.headline, COLORS.get(v.label, TEXT), (F, 16, "bold"), wraplength=wl).pack(fill="x", padx=14)
+            if v.summary:
+                _L(b, v.summary, TEXT, (F, 10, "italic"), wraplength=wl).pack(fill="x", padx=14, pady=(2, 0))
+            tag_badge(b, v, wl - px(110))
+            if v.potential:
+                _L(b, "✦ " + v.potential, MAGENTA_SOFT, (F, 9, "bold"), wraplength=wl).pack(fill="x", padx=14, pady=(4, 0))
+            if getattr(v, "craft", ""):
+                _L(b, "⚒ Crafting: " + v.craft, GOLD, (F, 9), wraplength=wl).pack(fill="x", padx=14, pady=(4, 0))
+            if v.compared_to:
+                _L(b, f"Build score {v.new_score:g} against {v.old_score:g} — yours: {v.compared_to}",
+                   DIM, (F, 8, "italic"), wraplength=wl).pack(fill="x", padx=14)
+            if v.rows:
+                _section(b, "Why")
+                grid = tk.Frame(b, bg=BG); grid.pack(fill="x", padx=14)
+                for col, h in enumerate(["Stat", "This", "Yours", "Impact", ""]):
+                    _L(grid, h, DIM, (F, 8, "italic")).grid(row=0, column=col, sticky="w", padx=(0, 6))
+                maxabs = max(abs(r[3]) for r in v.rows) or 1
+                for i, (lab, new, old, imp) in enumerate(v.rows[:12], start=1):
+                    c = UP if imp > 0 else (DOWN if imp < 0 else DIM)
+                    bar = "▰" * max(1, int(round(8 * abs(imp) / maxabs))) if imp else "·"
+                    cells = [(lab, MOD_BLUE, 9), (f"{new:g}", TEXT, 9), (f"{old:g}", DIM, 9),
+                             (f"{imp:+.2f}", c, 9), (bar, c, 8)]
+                    for col, (txt, fg, size) in enumerate(cells):
+                        _L(grid, txt, fg, (F, size)).grid(row=i, column=col, sticky="w", padx=(0, 6))
+            if v.res_after:
+                _section(b, "Resistances after swap")
+                rf = tk.Frame(b, bg=BG); rf.pack(fill="x", padx=14)
+                for i, (lab, cur, after) in enumerate(v.res_after):
+                    cap = 75 if "Chaos" not in lab else None
+                    bad = (cap and after < cap) or (cap is None and after < cur - 10)
+                    fg = DOWN if bad else (UP if after > cur else TEXT)
+                    _L(rf, lab, MOD_BLUE, (F, 9)).grid(row=i // 2, column=(i % 2) * 2, sticky="w")
+                    _L(rf, f"{cur}% → {after}%", fg, (F, 9, "bold")).grid(
+                        row=i // 2, column=(i % 2) * 2 + 1, sticky="w", padx=(6, 22))
+            if v.warnings:
+                _section(b, "Warnings")
+                for wa in v.warnings:
+                    _L(b, "⚠ " + wa, WARN, (F, 9, "bold"), wraplength=wl).pack(fill="x", padx=14)
+            if v.item_lines:
+                _section(b, "Item modifiers")
+                for ml in v.item_lines[:10]:
+                    tk.Label(b, text=ml, fg=MOD_BLUE, bg=BG, font=(F, 9)).pack(padx=14)
+        if self.best:
+            _section(b, "Best finds in this area")
+            bf = tk.Frame(b, bg=BG); bf.pack(fill="x", padx=14)
+            for i, (slot, (pct, disp, rc)) in enumerate(sorted(self.best.items(), key=lambda kv: -kv[1][0])[:6]):
+                _L(bf, slot, GOLD, (F, 8, "bold")).grid(row=i, column=0, sticky="w")
+                _L(bf, f"+{pct:.0f}%", UP, (F, 8, "bold")).grid(row=i, column=1, sticky="e", padx=6)
+                _L(bf, disp[:42], rc, (F, 8)).grid(row=i, column=2, sticky="w")
+        if self.history:
+            _section(b, "Recent checks")
+            hf = tk.Frame(b, bg=BG); hf.pack(fill="x", padx=14)
+            for i, (lab, pct, disp, rc, tg) in enumerate(self.history[:8]):
+                p = f"{pct:+.0f}%" if pct is not None else ""
+                _L(hf, tg or lab, TAG_COLORS.get(tg, (None, COLORS.get(lab, TEXT)))[1], (F, 8, "bold")).grid(
+                    row=i, column=0, sticky="w")
+                _L(hf, p, COLORS.get(lab, TEXT), (F, 8)).grid(row=i, column=1, sticky="e", padx=6)
+                _L(hf, disp[:44], rc, (F, 8)).grid(row=i, column=2, sticky="w")
+        hk = self.settings.get("panel_hotkey", "ctrl+shift+space")
+        _L(b, f"{hk} to hide", FAINT, (F, 8)).pack(pady=(8, 2))
+        sub = "◆ drag me ◆" if self.settings.get("move_mode") else (build.name if build else "no build loaded")
+        W, H = ow.finalize("EXILE ADVISOR", sub, min_w=px(self.WIDTH))
+        _place(self, "pos_panel", default=_default_pos(self.ow.w, "panel"))
+
+
+class GoalsPanel:
+    """Always-on 'what to look for' panel. Reads nothing from the game: it's built only
+    from your profile and the gear you captured."""
+    WIDTH = 420
+    copy_cb = None
+    search_cb = None
+
+    def _copied(self, lab, text):
+        """Click on the search line: copy it (only if you didn't just drag the panel)."""
+        if self.ow and getattr(self.ow, "moved", False):
+            return                          # that was a drag, not a click
+        self.copy_cb(text)
+        try:
+            lab.configure(text="✔ Copied! Click the vendor's search box and press Ctrl+V", fg=UP)
+            lab.after(2500, lambda: lab.winfo_exists() and lab.configure(text=self._search_label, fg=GOLD))
+        except tk.TclError:
+            pass
+
+    def __init__(self, root, settings):
+        self.root = root
+        self.settings = settings
+        self.ow = None
+        self.save_cb = None
+        self.zone_text = ""         # current area, from the game log
+
+    @property
+    def visible(self):
+        return self.ow is not None
+
+    def toggle(self, build):
+        if self.visible:
+            self.ow.w.destroy()
+            self.ow = None
+        else:
+            self._open(build)
+
+    def refresh(self, build):
+        if self.visible:
+            self._render(build)
+
+    def _open(self, build):
+        self.ow = OrnateWindow(self.root)
+        self._render(build)
+        _finish_open(self, "pos_goals")
+
+    def _render(self, build):
+        ow = self.ow
+        ow.clear()
+        b = ow.body
+        wl = px(self.WIDTH - 60)
+        if self.zone_text:
+            _L(b, "◆ " + self.zone_text, DIM, (F, 9, "italic"), wraplength=wl).pack(fill="x", padx=14, pady=(4, 0))
+        p = build.profile if build else {}
+        sub = " · ".join(x for x in [p.get("cls"), p.get("style"), p.get("element") if p.get("element") and
+                                     not p.get("element", "").startswith("Mixed") else None] if x)
+        if not build or not build.slots:
+            _L(b, "Capture your gear first (Build tab → Start capturing,\nthen Ctrl+C each equipped item).",
+               DIM, (F, 10, "italic")).pack(fill="x", padx=14, pady=12)
+        else:
+            G = guide.slot_goals(build)
+            if G["alerts"]:
+                _section(b, "Fix first")
+                for a in G["alerts"][:4]:
+                    _L(b, "⚠ " + a, WARN, (F, 9, "bold"), wraplength=wl).pack(fill="x", padx=14)
+            _section(b, "Upgrade order")
+            for d in G["slots"][:int(self.settings.get("goals_rows", 6))]:
+                row = tk.Frame(b, bg=BG); row.pack(fill="x", padx=14, pady=(4, 0))
+                star = "★ " if d["priority"] <= 2 else ""
+                _L(row, f"{star}{d['slot']}", MAGENTA if d["priority"] <= 2 else GOLD, (F, 10, "bold")).pack(side="left")
+                it = d["item"]
+                if it:
+                    _L(row, it.display[:30], rarity_color(it), (F, 8)).pack(side="right")
+                else:
+                    _L(row, "EMPTY — anything helps", DOWN, (F, 8, "italic")).pack(side="right")
+                wants = "  ·  ".join(
+                    f"{x['label']} {x['aim']:g}+" + (f" (have {x['have']:g})" if x["have"] else "")
+                    for x in d["wants"][:3])
+                if wants:
+                    _L(b, "look for: " + wants, MOD_BLUE, (F, 8), wraplength=wl).pack(fill="x", padx=22)
+        if build and build.slots:
+            separator(b, pady=(8, 2))
+            name, search = self.search_cb() if self.search_cb else ("Smart", guide.vendor_search(build))
+            clickable = not self.settings.get("panel_clickthrough", False)
+            how = "click to copy" if clickable else "Ctrl+Shift+V to copy"
+            self._search_label = f"🔍 Vendor search · {name}: {how}, then Ctrl+V in the vendor's search box"
+            lab = _L(b, self._search_label, GOLD, (F, 9, "bold"), wraplength=wl)
+            lab.pack(fill="x", padx=14)
+            txt = _L(b, search, DIM, (F, 8), wraplength=wl)
+            txt.pack(fill="x", padx=14)
+            _L(b, "other searches (resistances, damage, weapon, speed, your own): Ctrl+Shift+E → Vendor search",
+               FAINT, (F, 8, "italic"), wraplength=wl).pack(fill="x", padx=14)
+            if clickable and self.copy_cb:
+                for wid in (lab, txt):
+                    wid.bind("<ButtonRelease-1>", lambda e, t=search: self._copied(lab, t), add="+")
+        hk = self.settings.get("goals_hotkey", "")
+        _L(b, f"{hk or 'Ctrl+Shift+E menu'} to hide  ·  updates when you capture gear", FAINT, (F, 8)).pack(pady=(8, 2))
+        if self.settings.get("move_mode"):
+            sub = "◆ drag me ◆"
+        ow.finalize("GEAR GOALS", sub or "Ctrl+C your gear", min_w=px(self.WIDTH))
+        _place(self, "pos_goals", default=_default_pos(self.ow.w, "goals"))
+
+
+def apply_main_theme(root):
+    """Dark bronze-and-gold theme for the main window (ttk + classic widgets)."""
+    st = ttk.Style(root)
+    try:
+        st.theme_use("clam")
+    except tk.TclError:
+        pass
+    root.configure(bg=BG)
+    base = {"background": BG, "foreground": TEXT, "font": (F, 10)}
+    st.configure(".", **base, bordercolor=BRONZE_DIM, lightcolor=BG2, darkcolor=BG,
+                 troughcolor=BG2, fieldbackground=FIELD, insertcolor=TEXT, selectbackground=BRONZE,
+                 selectforeground="#fff3d6")
+    st.configure("TFrame", background=BG)
+    st.configure("TLabel", background=BG, foreground=TEXT)
+    st.configure("Gold.TLabel", foreground=GOLD, font=(F, 12, "bold"))
+    st.configure("Big.TLabel", foreground=TEXT, font=(F, 11))
+    st.configure("Dim.TLabel", foreground=DIM, font=(F, 9, "italic"))
+    st.configure("Status.TLabel", foreground=UP, font=(F, 10, "italic"))
+    st.configure("TLabelframe", background=BG, bordercolor=BRONZE, relief="solid")
+    st.configure("TLabelframe.Label", background=BG, foreground=GOLD, font=(F, 10, "bold"))
+    st.configure("TButton", background=BG3, foreground=GOLD, bordercolor=BRONZE, padding=(10, 4),
+                 font=(F, 10, "bold"), focuscolor=BG3)
+    st.map("TButton", background=[("active", HOVER), ("pressed", FIELD)],
+           foreground=[("active", TITLE_COL)])
+    st.configure("TCheckbutton", background=BG, foreground=TEXT, indicatorbackground=FIELD,
+                 indicatorforeground=GOLD)
+    st.map("TCheckbutton", background=[("active", BG)], indicatorbackground=[("selected", FIELD)])
+    st.configure("TEntry", fieldbackground=FIELD, foreground=TEXT, bordercolor=BRONZE_DIM)
+    st.configure("TCombobox", fieldbackground=FIELD, background=BG3, foreground=TEXT, arrowcolor=GOLD)
+    st.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", TEXT)])
+    root.option_add("*TCombobox*Listbox.background", FIELD)
+    root.option_add("*TCombobox*Listbox.foreground", TEXT)
+    root.option_add("*TCombobox*Listbox.selectBackground", BRONZE)
+    st.configure("Horizontal.TScale", background=BG3, troughcolor=FIELD, bordercolor=BRONZE_DIM)
+    st.configure("TNotebook", background=BG, bordercolor=BRONZE_DIM, tabmargins=(4, 4, 4, 0))
+    st.configure("TNotebook.Tab", background=BG3, foreground=DIM, padding=(16, 6), font=(F, 10, "bold"),
+                 bordercolor=BRONZE_DIM)
+    st.map("TNotebook.Tab", background=[("selected", BG2)], foreground=[("selected", GOLD)])
+    st.configure("TSeparator", background=BRONZE_DIM)
+
+
+def key_cap(parent, text):
+    """A keyboard key drawn as a small raised cap."""
+    return tk.Label(parent, text=text, bg=FIELD, fg=TITLE_COL, font=(F, 9, "bold"), padx=px(6), pady=0,
+                    highlightthickness=1, highlightbackground=BRONZE, bd=0)
+
+
+def style_text(widget, mono=False):
+    """Classic Tk Text/Listbox in the same palette."""
+    opts = dict(bg=FIELD, fg=TEXT, selectbackground=BRONZE, selectforeground="#fff3d6",
+                highlightthickness=1, highlightbackground=BRONZE_DIM, highlightcolor=BRONZE,
+                relief="flat", font=(MONO, 9) if mono else (F, 10))
+    if isinstance(widget, tk.Text):
+        opts["insertbackground"] = GOLD
+    for k, v in opts.items():          # set one by one so an unsupported option can't crash start-up
+        try:
+            widget.configure(**{k: v})
+        except tk.TclError:
+            pass
+
+
+class QuickMenu:
+    """Ctrl+Shift+E: a small clickable menu at the mouse. Clicking never sends anything to the game, and
+    the menu doesn't take focus, so the game keeps your keyboard."""
+
+    ITEMS = [("goals", "Gear goals", "what to look for next"),
+             ("panel", "Full breakdown", "last item checked, in detail"),
+             ("hideall", "Hide / show overlays", "clean screen for a fight"),
+             ("move", "Move overlays", "drag them, open the menu again to save"),
+             ("searchmenu", "Vendor search ›", "pick what to light up, then Ctrl+V in the vendor's search box"),
+             ("filter", "Update loot filter", "after big gear changes"),
+             ("undo", "Undo last gear change", ""),
+             ("session", "This session", "levels, deaths and upgrades since you started"),
+             ("cosmeticsmenu", "Cosmetics ›", "your cosmetics, the shop and your watchlist"),
+             ("window", "Exile Advisor window", "settings, level, Self-check"),
+             ("exitmenu", "Exit Exile Advisor", "close the tool (asks first)"),
+             ("close", "Close menu", "")]
+
+    def __init__(self, app):
+        self.app = app
+        self.win = None
+        self.job = None
+
+    def toggle(self):
+        if self.win is not None:
+            self.hide()
+        else:
+            self.show()
+
+    def hide(self):
+        if self.job:
+            self.app.root.after_cancel(self.job)
+            self.job = None
+        if self.win is not None:
+            self.win.destroy()
+            self.win = None
+
+    def show(self, mode="main"):
+        a = self.app
+        a.overlay.hide()
+        self.hide()
+        ow = OrnateWindow(a.root)
+        w, b = ow.w, ow.body
+        try:
+            w.attributes("-alpha", max(0.9, overlay_alpha(a.settings)))
+        except tk.TclError:
+            pass
+        items = list(self.ITEMS)
+        if mode == "cosmetics":
+            items = [("cos:owned", "Cosmetics you own", "in game: Inventory → Cosmetics tab (or press M)"),
+                     ("cos:shop", "Browse the shop", "opens pathofexile.com/shop in your browser"),
+                     ("cos:watch", "My shop watchlist", "opens your watchlist in your browser"),
+                     ("back", "‹ Back", "")]
+        elif mode == "exit":
+            items = [("exit:yes", "Yes, close Exile Advisor", "your gear and settings are saved"),
+                     ("back", "‹ No, go back", "")]
+        elif mode == "search":
+            cur = a.settings.get("search_preset", "smart")
+            items = []
+            for key, name, sub in guide.SEARCH_PRESETS:
+                text = a.search_text(key)
+                if key == "custom" and not text:
+                    continue
+                items.append(("search:" + key, ("✔ " if key == cur else "") + name,
+                              (text[:60] + "…") if len(text) > 60 else (text or sub)))
+            items.append(("back", "‹ Back", ""))
+        elif a.settings.get("move_mode"):
+            items[3] = ("move", "✔ Done moving", "save overlay positions")
+        elif not a.settings.get("panel_clickthrough", False):
+            items.pop(3)          # panels can be dragged any time: no move mode needed
+        if mode == "main" and a._update_ready():
+            items.insert(0, ("update", "⬆ Update to " + a._update_ready()["tag"].lstrip("vV"),
+                             "downloads from GitHub, checks it, restarts"))
+        if mode == "main":
+            here = bosses.for_area(a.boss_cards, a.area)
+            if here:
+                items.insert(2, ("boss", "Boss card: " + here[0]["name"], "what to watch for in this area"))
+        for act, text, sub in items:
+            row = tk.Frame(b, bg=BG)
+            row.pack(fill="x", padx=6, pady=1)
+            t = tk.Label(row, text=text, fg=(DIM if act in ("close", "back") else WARN if act in ("exitmenu", "exit:yes") else GOLD), bg=BG,
+                         font=(F, 11, "bold"), anchor="w")
+            t.pack(fill="x", padx=8, pady=(3, 0))
+            parts = [row, t]
+            if sub:
+                d = tk.Label(row, text=sub, fg=DIM, bg=BG, font=(F, 8), anchor="w")
+                d.pack(fill="x", padx=8, pady=(0, 3))
+                parts.append(d)
+
+            def enter(e, ps=parts):
+                for p_ in ps:
+                    p_.configure(bg=HOVER)
+            def leave(e, ps=parts):
+                for p_ in ps:
+                    p_.configure(bg=BG)
+            for p_ in parts:
+                p_.bind("<Enter>", enter)
+                p_.bind("<Leave>", leave)
+                p_.bind("<ButtonRelease-1>", lambda e, x=act: None if getattr(ow, "moved", False) else self.pick(x))
+        W, H = ow.finalize({"search": "Vendor search", "cosmetics": "Cosmetics"}.get(mode, "Exile Advisor"),
+                           title_color=TITLE_COL,
+                           min_w=px(300), center=True)
+        w.update_idletasks()
+        x, y = a.root.winfo_pointerx() + 16, a.root.winfo_pointery() - 20
+        sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+        if x + W > sw:
+            x = a.root.winfo_pointerx() - W - 16
+        y = max(0, min(y, sh - H - 40))
+        w.geometry(f"+{x}+{y}")
+        ow.enable_drag(lambda x, y: None)   # drag the menu anywhere; a click (no drag) picks an item
+        no_focus_steal(w)            # clicks work, but the game keeps the keyboard
+        self.win = w
+        self.job = a.root.after(12000, self.hide)
+
+    def pick(self, act):
+        self.hide()
+        a = self.app
+        if act == "close":
+            return
+        if act == "searchmenu":
+            self.show("search")
+            return
+        if act == "cosmeticsmenu":
+            self.show("cosmetics")
+            return
+        if act == "exitmenu":
+            self.show("exit")                # a second click confirms, so a stray click can't close it
+            return
+        if act == "exit:yes":
+            a.quit_app()
+            return
+        if act.startswith("cos:"):
+            what = act[4:]
+            if what == "owned":
+                v = eng.Verdict("INFO", "Your cosmetics", None, [], [],
+                                ["They're listed in the game: open your inventory and click the Cosmetics tab, or press "
+                                 "M for the in-game shop, which shows what you own.",
+                                 "Cosmetics are shared between Path of Exile 1 and 2 where they're supported."])
+                a.overlay.show(eng.Item(name="Exile Advisor", base="Exile Advisor"), v)
+            else:
+                url = {"shop": "https://www.pathofexile.com/shop",
+                       "watch": "https://www.pathofexile.com/shop/watchlist"}[what]
+                webbrowser.open(url)        # the browser handles any log-in; the tool never sees it
+            return
+        if act == "back":
+            self.show()
+            return
+        if act.startswith("search:"):
+            a.settings["search_preset"] = act.split(":", 1)[1]
+            a._save_settings()
+            a._extra_action("search")
+            if a.goals.visible:
+                a.goals.toggle(a.build); a.goals.toggle(a.build)     # its search line follows your pick
+            return
+        if act == "goals":
+            a.goals.toggle(a.build)
+        elif act == "session":
+            a.show_session()
+        elif act == "update":
+            a.start_update()
+        elif act == "boss":
+            here = bosses.for_area(a.boss_cards, a.area)
+            if here:
+                a.show_boss_card(here[0])
+        elif act == "panel":
+            a.dashboard.toggle(a.build)
+        else:
+            a._extra_action(act)
+
+
+WELCOME_TEXT = [
+    ("lead", "Made by a Path of Exile fan, for new and returning players."),
+    ("p", "The early acts are forgiving. The wall comes later: a boss that suddenly flattens you, resistances "
+          "that quietly fell behind, a stash full of rares you can't tell apart. That's where a lot of players "
+          "put the game down."),
+    ("p", "Exile Advisor is built for that moment. It shows what's holding you back and what to look for next, "
+          "so you can push through the wall and enjoy everything this game has to offer."),
+    ("h", "A learning aid, not an oracle"),
+    ("p", "Verdicts are estimates built from the item's text and a simplified picture of your build, so Exile "
+          "Advisor can be wrong, especially with unusual items, uniques and right after a game patch. When it "
+          "can't score a line it says so (⚠). Use it to learn what to look for, and trust your own judgment "
+          "for big decisions."),
+    ("h", "How it stays within Grinding Gear Games' rules"),
+    ("li", "It only reads what you copy: one clipboard read each time you press Ctrl+C on an item."),
+    ("li", "It reads the game's own log file for your level, current area and deaths."),
+    ("li", "It never sends key presses or clicks to the game, never reads the game's memory, and never "
+           "changes game files."),
+    ("li", "It isn't a keylogger: it only watches for its own hotkeys, and nothing you type is saved or sent."),
+    ("li", "No accounts, no tracking, no ads. It never asks for your login and never talks to GGG's servers."),
+    ("li", "The only file it writes for the game is its own loot filter, which you choose in the game's options."),
+    ("p", "It's built to follow GGG's third-party tool policy. GGG doesn't approve or endorse tools, so use it "
+          "knowing that, as with any third-party tool."),
+    ("small", "Exile Advisor is a free, fan-made tool. It is not affiliated with or endorsed by Grinding Gear Games. "
+              "Free to use and to show on stream; it may not be sold (see LICENSE)."),
+]
+
+
+class Welcome:
+    """The startup welcome / About window."""
+
+    def __init__(self, app):
+        self.app = app
+        w = self.win = tk.Toplevel(app.root)
+        w.title("Welcome to Exile Advisor")
+        w.configure(bg=BG)
+        w.transient(app.root)
+        tk.Label(w, text="Welcome to Exile Advisor", fg=TITLE_COL, bg=BG, font=(F, 17, "bold")).pack(
+            padx=px(24), pady=(px(18), px(2)))
+        ver = tk.Label(w, text=f"version {VERSION}", fg=DIM, bg=BG, font=(F, 9, "italic"))
+        ver.pack()
+        clicks = [0]
+
+        def _ver_click(_e=None):
+            clicks[0] += 1
+            if clicks[0] == 5:
+                ver.configure(text=f"version {VERSION}  ·  conceived by Apocalyptic_  ·  forged in Wraeclast",
+                              fg=GOLD)
+        ver.bind("<Button-1>", _ver_click)
+        body = tk.Frame(w, bg=BG); body.pack(padx=px(26), pady=px(10), fill="x")
+        wl = px(520)
+        for kind, text in WELCOME_TEXT:
+            if kind == "lead":
+                tk.Label(body, text=text, fg=GOLD, bg=BG, font=(F, 12, "bold"), wraplength=wl,
+                         justify="left").pack(anchor="w", pady=(0, px(4)))
+            elif kind == "h":
+                tk.Label(body, text=text, fg=GOLD, bg=BG, font=(F, 11, "bold"), wraplength=wl,
+                         justify="left").pack(anchor="w", pady=(px(10), px(2)))
+            elif kind == "li":
+                tk.Label(body, text="◆  " + text, fg=TEXT, bg=BG, font=(F, 10), wraplength=wl,
+                         justify="left").pack(anchor="w", padx=(px(6), 0), pady=1)
+            elif kind == "small":
+                tk.Label(body, text=text, fg=DIM, bg=BG, font=(F, 9, "italic"), wraplength=wl,
+                         justify="left").pack(anchor="w", pady=(px(10), 0))
+            else:
+                tk.Label(body, text=text, fg=TEXT, bg=BG, font=(F, 10), wraplength=wl,
+                         justify="left").pack(anchor="w", pady=(px(2), px(2)))
+        bottom = tk.Frame(w, bg=BG); bottom.pack(fill="x", padx=px(24), pady=(px(4), px(16)))
+        self.show_var = tk.BooleanVar(value=not app.settings.get("welcome_off", False))
+        ttk.Checkbutton(bottom, text="Show this when Exile Advisor starts", variable=self.show_var,
+                        command=self._toggle).pack(side="left")
+        ttk.Button(bottom, text="Get started", command=self.close).pack(side="right")
+        ttk.Button(bottom, text="How to use it", command=self._howto).pack(side="right", padx=px(8))
+        w.protocol("WM_DELETE_WINDOW", self.close)
+        w.update_idletasks()
+        x = app.root.winfo_rootx() + max(0, (app.root.winfo_width() - w.winfo_width()) // 2)
+        y = app.root.winfo_rooty() + px(40)
+        w.geometry(f"+{max(0, x)}+{max(0, y)}")
+        w.lift()
+
+    def _toggle(self):
+        self.app.settings["welcome_off"] = not self.show_var.get()
+        self.app._save_settings()
+
+    def _howto(self):
+        self.close()
+        try:
+            self.app.nb.select(len(self.app.nb.tabs()) - 1)
+        except tk.TclError:
+            pass
+
+    def close(self):
+        self.app.welcome = None
+        self.win.destroy()
+
+
+def redact_paths(text: str) -> str:
+    """Swap your user folder for %USERPROFILE% so shared reports don't show your Windows user name."""
+    home = os.path.expanduser("~")
+    if home and len(home) > 3:
+        for h in {home, home.replace("\\", "/")}:
+            text = re.sub(re.escape(h), "%USERPROFILE%", text, flags=re.I)
+    return text
+
+
+class SelfCheck:
+    """A checklist window: automatic checks plus 'press each hotkey' ticks.
+    While it's open, hotkeys are only ticked off (Ctrl+C still checks items, Ctrl+Alt+C changes nothing)."""
+
+    def __init__(self, app):
+        self.app = app
+        g = lambda k, d: app.settings.get(k, d).title()
+        self.LIVE = [("item", f"{g('hotkey', 'ctrl+c')} on any item in the game"),
+                     ("equip", "Ctrl+Alt+C on any item (only ticks here: your gear isn't changed)"),
+                     ("panel", f"{g('panel_hotkey', 'ctrl+shift+space')}  (full panel)"),
+                     ] + ([("goals", f"{g('goals_hotkey', '')}  (gear goals)")] if app.settings.get("goals_hotkey") else []) + \
+            [(act, f"{g(k, d)}  ({label.split(' (')[0].lower()})") for k, d, label, act in EXTRA_HOTKEYS
+             if app.settings.get(k, d)]
+        self.seen = {}
+        self.double = False
+        self.win = tk.Toplevel(app.root)
+        self.win.title("Exile Advisor - Self-check")
+        self.win.configure(bg=BG)
+        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        tk.Label(self.win, text="Self-check", fg=GOLD, bg=BG, font=(F, 14, "bold")).pack(pady=(10, 0))
+        tk.Label(self.win, text="Leave this open, go into the game and press each key below. Each one ticks when "
+                 "it reaches Exile Advisor. Also watch that the game itself doesn't do something on the same key.",
+                 fg=DIM, bg=BG, font=(F, 9), wraplength=px(520), justify="left").pack(padx=14, pady=(2, 6))
+        self.txt = tk.Text(self.win, width=72, height=26, wrap="word")
+        style_text(self.txt)
+        self.txt.pack(padx=12, pady=(0, 6), fill="both", expand=True)
+        for tag, col in (("ok", "#7fc46a"), ("bad", "#e06a5a"), ("wait", DIM), ("head", GOLD)):
+            self.txt.tag_configure(tag, foreground=col)
+        bf = tk.Frame(self.win, bg=BG); bf.pack(pady=(0, 10))
+        ttk.Button(bf, text="Copy results", command=self.copy).pack(side="left", padx=6)
+        ttk.Button(bf, text="Close", command=self.close).pack(side="left", padx=6)
+        self.static = self.auto_checks()
+        self.render()
+
+    def auto_checks(self):
+        a, out = self.app, []
+
+        def chk(ok, good, bad):
+            out.append((ok, good if ok else bad))
+        chk(sys.platform == "win32", "Running on Windows", "Not running on Windows: hotkeys and overlays need Windows")
+        chk(keyboard is not None and a.hotkey_handle is not None, "Hotkeys are switched on",
+            "Hotkeys aren't on (the 'keyboard' package is missing or a hotkey is invalid): run 'Run Exile Advisor.bat' again")
+        log = auto.find_log(a.settings.get("log_path", ""))
+        chk(bool(log), f"Found the game log: {log}",
+            "Couldn't find the game's Client.txt: level and area tracking are off (Settings → pick it by hand)")
+        if log:
+            info = auto.read_character(log)
+            raw = auto.last_level_line(log)
+            age = auto.log_age_minutes(log)
+            chk(0 <= age < 30, f"The game wrote to this log {age:.0f} min ago",
+                f"The game hasn't written to this log for {age / 60:.1f} hours: it may be using another one "
+                "(Settings → pick Client.txt by hand)")
+            if info:
+                when = raw[:16] if raw[:4].isdigit() else ""
+                chk(True, f"Level from the log: {info['name']} ({info['cls']}) level {info['level']}"
+                    + (f"  (levelled up {when})" if when else ""), "")
+                ov = int(a.settings.get("level_override", 0) or 0)
+                if ov:
+                    chk(True, f"Using the level you set: {ov} (until you level up on this PC)", "")
+                else:
+                    out.append((None, "Level wrong? (e.g. you played on console) → Home → Set my level…"))
+            elif raw:
+                chk(False, "", f"Level-up line in a format I don't know yet: {raw[-120:]}")
+            else:
+                chk(False, "", "No level-up lines in the log yet: level up once and it will show")
+            if not a.settings.get("watch_log", True):
+                out.append((None, "Following the log as you play is off (Settings): no boss cards or death hints"))
+            else:
+                chk(bool(a.area), f"Area from the log: {a._zone_text()}",
+                    "No area in the log yet: change area once in game and press Re-check")
+        chk(os.path.isdir(POE2_DIR), "Found PoE2's filter folder", f"No PoE2 folder at {POE2_DIR}: start the game once")
+        folder = POE2_DIR if os.path.isdir(POE2_DIR) else APP_DIR
+        has_ns = any(f.startswith("NeverSink's filter 2") for f in (os.listdir(NS_DIR) if os.path.isdir(NS_DIR) else []))
+        chk(has_ns, "NeverSink's filter is downloaded", "NeverSink isn't downloaded yet: Home → Make my loot filter")
+        chk(os.path.isfile(os.path.join(folder, "ExileAdvisor.filter")), "Your loot filter is written",
+            "No ExileAdvisor.filter yet: Home → Make my loot filter")
+        chk(not check_art(), "Frame art (frame and skulls) loaded", "Frame art missing: unzip the whole ExileAdvisor.zip")
+        n = a._gear_count()
+        chk(n >= 8, f"{n} gear slots captured", f"Only {n} gear slots captured: Ctrl+C the items you're wearing")
+        return out
+
+    def pressed(self, name):
+        now = time.monotonic()
+        other = "equip" if name == "item" else "item" if name == "equip" else None
+        if other and other in self.seen and now - self.seen[other] < 0.6:
+            self.double = True
+        self.seen[name] = now
+        self.render()
+        if name != "item":        # Ctrl+C shows its own item popup; for the rest, confirm in game
+            label = dict(self.LIVE).get(name, name)
+            done = sum(1 for n, _l in self.LIVE if n in self.seen)
+            v = eng.Verdict("INFO", f"Self-check: {label.split('  (')[0]} works", None, [], [],
+                            [f"{done} of {len(self.LIVE)} keys ticked. Keep going, then 'Copy results'."])
+            self.app.overlay.show(eng.Item(name="Self-check", base="Self-check"), v)
+
+    def lines(self):
+        yield ("head", "Automatic checks")
+        for ok, text in self.static:
+            if ok is None:
+                yield ("wait", "    " + text)
+                continue
+            yield ("ok" if ok else "bad", ("  ✔ " if ok else "  ✘ ") + text)
+        yield ("head", "\nPress each key (in the game)")
+        for name, label in self.LIVE:
+            ok = name in self.seen
+            yield ("ok" if ok else "wait", ("  ✔ " if ok else "  … ") + label)
+        if self.double:
+            yield ("bad", "  ✘ Ctrl+Alt+C also set off a normal Ctrl+C check. Please report it (Settings → Report a problem).")
+        elif "equip" in self.seen:
+            yield ("ok", "  ✔ Ctrl+Alt+C didn't also set off a normal check")
+
+    def render(self):
+        self.txt.configure(state="normal")
+        self.txt.delete("1.0", "end")
+        for tag, line in self.lines():
+            self.txt.insert("end", line + "\n", tag)
+        self.txt.configure(state="disabled")
+
+    def copy(self):
+        txt = f"Exile Advisor {VERSION} self-check\n" + "\n".join(l for _t, l in self.lines())
+        txt = redact_paths(txt)          # safe to paste in a public bug report: no Windows user name
+        self.app.root.clipboard_clear()
+        self.app.root.clipboard_append(txt)
+        self.app._flash("Self-check results copied (your Windows user name is hidden): paste them into your bug report")
+
+    def close(self):
+        self.app.selfcheck = None
+        self.win.destroy()
+
+
+def dark_title_bar(root):
+    """Windows 10/11: draw the title bar dark (and in the theme's colours on Windows 11) instead of white."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        root.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(root.winfo_id())
+        dwm = ctypes.windll.dwmapi
+        on = ctypes.c_int(1)
+        for attr in (20, 19):                    # DWMWA_USE_IMMERSIVE_DARK_MODE (newer, then older builds)
+            if dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(on), ctypes.sizeof(on)) == 0:
+                break
+
+        def colorref(hx):
+            hx = hx.lstrip("#")
+            return ctypes.c_int(int(hx[4:6], 16) << 16 | int(hx[2:4], 16) << 8 | int(hx[0:2], 16))
+        cap, txt, brd = colorref(BG), colorref(GOLD), colorref(BRONZE_DIM)
+        dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(cap), 4)   # caption colour (Windows 11)
+        dwm.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(txt), 4)   # caption text
+        dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(brd), 4)   # border
+    except Exception:
+        pass
+
+
+def _blend(c1, c2, t):
+    """Colour t of the way from c1 to c2 (both "#rrggbb")."""
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+class MatrixRain:
+    """There is no spoon. Falling code drawn on `canvas` inside `box` (x0, y0, x1, y1), in the theme's accent
+    colour, until you click it. The code sits just above the item tagged `above` (the window's dark background),
+    so the frame art, skulls and title plate stay in front of it."""
+    KANA = "ｦｧｨｩｪｫｬｭｮｯｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ"
+    PLAIN = "0123456789ABCDEFZ:.=*+-<>¦|"
+    SHADES, TRAIL, TICK = 5, 18, 55
+
+    def __init__(self, canvas, box, accent=None, above="", on_stop=None):
+        self.c, self.box, self.above, self.on_stop = canvas, box, above, on_stop
+        accent = accent if (accent or "").startswith("#") and len(accent) == 7 else "#7cff3c"
+        have = set(tkfont.families(canvas))
+        jp = next((f for f in ("MS Gothic", "Yu Gothic", "Meiryo", "Noto Sans CJK JP", "IPAGothic") if f in have), None)
+        self.font = (jp or MONO, 12, "bold")
+        self.chars = self.KANA + "0123456789" if jp else self.PLAIN
+        self.head = _blend(accent, "#ffffff", 0.75)                       # the bright leading character
+        self.shades = [_blend(accent, "#000000", i / (self.SHADES + 0.5)) for i in range(self.SHADES)]
+        x0, y0, x1, y1 = box
+        self.h = max(50, y1 - y0)
+        canvas.create_rectangle(x0, y0, x1, y1, fill="#000000", outline="", tags="rain")
+        f = tkfont.Font(family=self.font[0], size=12, weight="bold")
+        self.cw, self.ch = max(8, f.measure("ﾊ" if jp else "W")), max(10, f.metrics("linespace"))
+        self.cols = []
+        for i in range(max(1, (x1 - x0) // self.cw)):
+            self.cols.append({"x": x0 + i * self.cw + self.cw // 2, "row": -random.randint(0, self.h // self.ch),
+                              "speed": random.choice((1, 1, 1, 2)), "wait": 0, "items": []})
+        canvas.tag_bind("rain", "<ButtonRelease-1>", lambda e: self.stop())
+        self.alive = True
+        self.settle()
+        self._job = canvas.after(self.TICK, self._step)
+
+    def settle(self):
+        """Put the code just above the background, under the frame art."""
+        if self.above and self.c.find_withtag(self.above):
+            self.c.tag_raise("rain", self.above)
+
+    def _step(self):
+        self._job = None
+        y0 = self.box[1]
+        rows = self.h // self.ch
+        for col in self.cols:
+            col["wait"] += 1
+            if col["wait"] < col["speed"]:
+                continue
+            col["wait"] = 0
+            col["row"] += 1
+            items = col["items"]
+            if items and items[-1]:
+                self.c.itemconfigure(items[-1], fill=self.shades[0])
+            if 0 <= col["row"] < rows:
+                items.append(self.c.create_text(col["x"], y0 + col["row"] * self.ch, text=random.choice(self.chars),
+                                                fill=self.head, font=self.font, anchor="n", tags="rain"))
+            else:
+                items.append(None)                                        # head is off the bottom
+            step = max(1, self.TRAIL // self.SHADES)
+            for k in range(1, self.SHADES):                               # older characters get darker
+                i = len(items) - 1 - k * step
+                if 0 <= i < len(items) and items[i]:
+                    self.c.itemconfigure(items[i], fill=self.shades[k])
+            while len(items) > self.TRAIL:
+                old = items.pop(0)
+                if old:
+                    self.c.delete(old)
+            if random.random() < 0.08 and len(items) > 2:                # a character flickers
+                pick = items[random.randrange(len(items) - 1)]
+                if pick:
+                    self.c.itemconfigure(pick, text=random.choice(self.chars))
+            if col["row"] >= rows and not any(items):                    # trail gone: start again at the top
+                col.update(row=-random.randint(0, rows // 2), speed=random.choice((1, 1, 1, 2)), items=[])
+        self.settle()
+        self._job = self.c.after(self.TICK, self._step)
+
+    def stop(self):
+        if not self.alive:
+            return
+        self.alive = False
+        if self._job:
+            self.c.after_cancel(self._job)
+            self._job = None
+        try:
+            self.c.delete("rain")
+        except tk.TclError:
+            pass
+        if self.on_stop:
+            self.on_stop()
+
+
+class MainFrame:
+    """The main window wrapped in the same frame art as the overlays: corners, edges, the skull crests and
+    the title plate, redrawn to fit whenever the window is resized. Widgets go in .inner."""
+
+    def __init__(self, root, title="EXILE ADVISOR", frameless=False, on_close=None, on_min=None, on_resized=None):
+        self.root = root
+        self.title, self.sub, self.status = title, "", ""
+        self.frameless = frameless
+        self.on_close, self.on_min, self.on_resized = on_close, on_min, on_resized
+        self.c = tk.Canvas(root, bg=KEY if frameless else BG, highlightthickness=0, bd=0)
+        self.c.pack(fill="both", expand=True)
+        self.inner = tk.Frame(self.c, bg=BG)
+        self.win = self.c.create_window(0, 0, window=self.inner, anchor="nw")
+        self._keep, self._job = [], None
+        self._title_bottom = 0
+        self.c.bind("<Configure>", lambda e: self._later())
+        if frameless:
+            self._drag = {}
+            self.c.bind("<ButtonPress-1>", self._press)
+            self.c.bind("<B1-Motion>", self._motion)
+            self.c.bind("<ButtonRelease-1>", lambda e: self._drag.clear())
+
+    # ---- frameless window: drag by the title plate, buttons in the plate, resize grip in the corner
+    def _press(self, e):
+        cur = self.c.find_withtag("current")
+        tags = self.c.gettags(cur[0]) if cur else ()
+        if "btn_close" in tags or "btn_min" in tags:
+            return
+        if "grip" in tags:
+            self._drag = {"mode": "size", "x": e.x_root, "y": e.y_root,
+                          "w": self.root.winfo_width(), "h": self.root.winfo_height()}
+        elif e.y <= self._title_bottom:
+            self._drag = {"mode": "move", "dx": e.x_root - self.root.winfo_x(), "dy": e.y_root - self.root.winfo_y()}
+
+    def _motion(self, e):
+        d = self._drag
+        if d.get("mode") == "move":
+            self.root.geometry(f"+{e.x_root - d['dx']}+{e.y_root - d['dy']}")
+        elif d.get("mode") == "size":
+            w = max(px(700), d["w"] + e.x_root - d["x"])
+            h = max(px(450), d["h"] + e.y_root - d["y"])
+            self.root.geometry(f"{w}x{h}")
+            if self.on_resized:
+                self.on_resized()
+
+    def _button(self, x, y, text, tag, cmd):
+        t = self.c.create_text(x, y, text=text, anchor="e", fill=DIM, font=(F, 13, "bold"), tags=("frame", tag))
+        self.c.tag_bind(tag, "<Enter>", lambda e: self.c.itemconfigure(tag, fill=GOLD))
+        self.c.tag_bind(tag, "<Leave>", lambda e: self.c.itemconfigure(tag, fill=DIM))
+        self.c.tag_bind(tag, "<ButtonRelease-1>", lambda e: cmd() if cmd else None)
+        return self.c.bbox(t)
+
+    def chrome(self):
+        """(width, height) the frame adds around .inner."""
+        fm = frame_metrics()
+        m, L, R, T, B = fm["margin"], fm["side_l"], fm["side_r"], fm["side_t"], fm["side_b"]
+        ct, cb = _img("crest_top.png"), _img("crest_bottom.png")
+        top = max(m, fm["crest_top"]["anchor_y"] if ct else m)
+        bot = max(m, (cb.height() - fm["crest_bottom"]["anchor_y"]) if cb else m)
+        return 2 * m + L + R + px(16), top + T + px(6) + self._bottom_room(fm, cb) + B + bot
+
+    def _bottom_room(self, fm, cb):
+        dome = fm["crest_bottom"].get("dome", 0) if cb else 0
+        web = fm.get("web_h", 0) if ims_ok() else 0
+        return max(px(8), dome - fm["side_b"] + px(3), web + px(6))
+
+    def set_sub(self, text):
+        if text != self.sub:
+            self.sub = text
+            self._later()
+
+    def set_status(self, text):
+        """A short message shown in the title plate (in place of your character) until it's cleared."""
+        if text != self.status:
+            self.status = text
+            self._later()
+
+    def _later(self):
+        if self._job:
+            self.c.after_cancel(self._job)
+        self._job = self.c.after(30, self._draw)
+
+    # ---- calling card: a small bent spoon, bottom left. Hover: "There is no spoon." Click: falling code.
+    def _draw_spoon(self, right, ty):
+        """The bent spoon, right-aligned at `right` in the title plate. Returns its left edge."""
+        c, k = self.c, SCALE * 0.72
+        hot = getattr(self, "_spoon_hot", False)
+        col = MAGENTA if hot else BRONZE
+        x, y = right - 19 * k, ty + 13.5 * k                                # handle end; the bowl is up-right
+        c.create_rectangle(x - 4 * k, y - 32 * k, x + 22 * k, y + 4 * k, fill="", outline="",
+                           tags=("frame", "spoon"))                         # the area you hover and click
+
+        def oval(cx, cy, rx, ry, deg):
+            r, pts = math.radians(deg), []
+            for i in range(20):
+                t = 2 * math.pi * i / 20
+                ex, ey = rx * math.cos(t), ry * math.sin(t)
+                pts += [cx + ex * math.cos(r) - ey * math.sin(r), cy + ex * math.sin(r) + ey * math.cos(r)]
+            return pts
+        # handle rises at 45 degrees, then the neck bends it upright: the bent spoon
+        c.create_line(x, y, x + 11 * k, y - 11 * k, x + 13.5 * k, y - 15 * k, x + 14.5 * k, y - 18 * k,
+                      smooth=True, fill=col, width=max(2, round(2.4 * k)), capstyle="round",
+                      tags=("frame", "spoon", "spoon_ink"))
+        c.create_oval(x - 1.6 * k, y - 1.6 * k, x + 1.6 * k, y + 1.6 * k, fill=col, outline="",
+                      tags=("frame", "spoon", "spoon_ink"))                 # rounded handle end
+        c.create_polygon(oval(x + 15.5 * k, y - 23.5 * k, 3.8 * k, 6 * k, 8), smooth=True, fill=col, outline="",
+                         tags=("frame", "spoon", "spoon_ink"))              # the bowl
+        c.create_polygon(oval(x + 16 * k, y - 24.5 * k, 2 * k, 3.8 * k, 8), smooth=True,
+                         fill=_blend(col, "#000000", 0.45), outline="",
+                         tags=("frame", "spoon", "spoon_hollow"))           # its hollow
+        if not getattr(self, "_spoon_bound", False):
+            self._spoon_bound = True
+            c.tag_bind("spoon", "<Enter>", lambda e: self._spoon_hover(True))
+            c.tag_bind("spoon", "<Leave>", lambda e: self._spoon_hover(False))
+            c.tag_bind("spoon", "<ButtonRelease-1>", lambda e: self.no_spoon())
+        return x - 4 * k
+
+    def _spoon_hover(self, on):
+        """Light the spoon and show its line in the title plate, where messages go (no redraw, so no flicker)."""
+        self._spoon_hot = on
+        c = self.c
+        c.configure(cursor="hand2" if on else "")
+        col = MAGENTA if on else BRONZE
+        c.itemconfigure("spoon_ink", fill=col)
+        c.itemconfigure("spoon_hollow", fill=_blend(col, "#000000", 0.45))
+        self._plate_text(on)
+
+    def _plate_text(self, spoon=False):
+        """The message at the right of the title plate: your character, a status line, or the spoon's line."""
+        c = self.c
+        c.delete("plate_msg")
+        right, ty, left, msg, col, italic = getattr(self, "_plate", (0, 0, 0, "", TEXT, False))
+        if spoon:
+            msg, col, italic = "There is no spoon.", MAGENTA, True
+        if not msg or not right:
+            return
+        fnt = tkfont.Font(family=F, size=10, slant="italic" if italic else "roman")
+        room = right - left
+        if fnt.measure(msg) > room > 40:          # too long for the plate: trim it
+            while msg and fnt.measure(msg + "…") > room:
+                msg = msg[:-1]
+            msg = msg.rstrip() + "…"
+        c.create_text(right, ty, text=msg, anchor="e", fill=col, font=fnt, tags=("frame", "plate_msg"))
+
+    def no_spoon(self):
+        rain = getattr(self, "_rain", None)
+        if rain and rain.alive:
+            return
+        box = getattr(self, "_interior", None)
+        if not box:
+            return
+        self.c.itemconfigure(self.win, state="hidden")                     # tabs out of the way
+        self._rain = MatrixRain(self.c, box, MAGENTA, above="body",
+                                on_stop=lambda: self.c.itemconfigure(self.win, state="normal"))
+
+    def _draw(self):
+        self._job = None
+        c = self.c
+        W, H = c.winfo_width(), c.winfo_height()
+        if W < 50 or H < 50:
+            return
+        c.delete("frame")
+        fm = frame_metrics()
+        m, L, R, T, B = fm["margin"], fm["side_l"], fm["side_r"], fm["side_t"], fm["side_b"]
+        ct, cb = _img("crest_top.png"), _img("crest_bottom.png")
+        cta, cba = fm["crest_top"], fm["crest_bottom"]
+        top = max(m, cta["anchor_y"] if ct else m)
+        bot = max(m, (cb.height() - cba["anchor_y"]) if cb else m)
+        x0, y0, x1, y1 = m, top, W - m, H - bot
+        ix0, iy0, ix1, iy1 = x0 + L, y0 + T, x1 - R, y1 - B
+        c.create_rectangle(ix0, iy0, ix1, iy1, fill=BG, outline="", tags=("frame", "body"))
+        ims = {k: _img(f"{k}.png") for k in ("edge_t", "edge_b", "edge_l", "edge_r",
+                                               "frame_tl", "frame_tr", "frame_bl", "frame_br")}
+        self._keep = []
+        if all(ims.values()):
+            sw, sh = max(1, x1 - x0), max(1, y1 - y0)
+            et, eb = ims["edge_t"].zoom(sw, 1), ims["edge_b"].zoom(sw, 1)
+            el, er = ims["edge_l"].zoom(1, sh), ims["edge_r"].zoom(1, sh)
+            self._keep = [et, eb, el, er]
+            c.create_image(x0, y0 - m, image=et, anchor="nw", tags="frame")
+            c.create_image(x0, y1 + m, image=eb, anchor="sw", tags="frame")
+            c.create_image(x0 - m, y0, image=el, anchor="nw", tags="frame")
+            c.create_image(x1 + m, y0, image=er, anchor="ne", tags="frame")
+            c.create_image(x0 - m, y0 - m, image=ims["frame_tl"], anchor="nw", tags="frame")
+            c.create_image(x1 + m, y0 - m, image=ims["frame_tr"], anchor="ne", tags="frame")
+            c.create_image(x0 - m, y1 + m, image=ims["frame_bl"], anchor="sw", tags="frame")
+            c.create_image(x1 + m, y1 + m, image=ims["frame_br"], anchor="se", tags="frame")
+        else:
+            for i, col in enumerate(MOULD):
+                c.create_rectangle(x0 + i, y0 + i, x1 - i - 1, y1 - i - 1, outline=col, tags="frame")
+        if ct:
+            c.create_image(W // 2 - cta["anchor_x"], y0 - cta["anchor_y"], image=ct, anchor="nw", tags="frame")
+        if cb:
+            c.create_image(W // 2 - cba["anchor_x"], y1 - cba["anchor_y"], image=cb, anchor="nw", tags="frame")
+        if "title_y0" in fm:
+            ty = y0 + (fm["title_y0"] + fm["title_y1"]) // 2
+            tx0, tx1 = x0 + fm["title_x_l"], x1 - fm["title_x_r"]
+        else:
+            ty, tx0, tx1 = iy0 - T // 2, ix0, ix1
+        c.create_text(tx0 + px(13), ty + 1, text=self.title, anchor="w", fill="#000000",
+                      font=(F, 14, "bold"), tags="frame")
+        c.create_text(tx0 + px(12), ty, text=self.title, anchor="w", fill=TITLE_COL, font=(F, 14, "bold"),
+                      tags="frame")
+        right = tx1 - px(12)
+        if self.frameless:
+            bb = self._button(right, ty, "✕", "btn_close", self.on_close)
+            bb2 = self._button((bb[0] if bb else right - px(20)) - px(14), ty, "–", "btn_min", self.on_min)
+            right = (bb2[0] if bb2 else right - px(50)) - px(18)
+        right = self._draw_spoon(right, ty) - px(16)
+        msg, col = (self.status, UP) if self.status else (self.sub, TEXT)
+        self._plate = (right, ty, tx0 + px(12) + tkfont.Font(family=F, size=14, weight="bold").measure(self.title)
+                       + px(30), msg, col, bool(self.status))
+        self._plate_text(getattr(self, "_spoon_hot", False))
+        self._title_bottom = iy0
+        room = self._bottom_room(fm, cb)
+        if self.frameless:                     # resize grip, just inside the corner web
+            gx, gy = ix1 - fm.get("web_w", 0) - px(6), iy1 - px(5)
+            g = px(14)
+            c.create_rectangle(gx - g - px(4), gy - g - px(4), gx + px(2), gy + px(2), fill=BG, outline="",
+                               tags=("frame", "grip"))              # the area you grab
+            for i in range(3):                                     # three diagonal lines, like a resize corner
+                d = g - i * px(5)
+                c.create_line(gx - d, gy, gx, gy - d, fill=BRONZE, width=max(1, px(1.5)), tags=("frame", "grip"))
+            c.tag_bind("grip", "<Enter>", lambda e: c.configure(cursor="size_nw_se"))
+            c.tag_bind("grip", "<Leave>", lambda e: c.configure(cursor=""))
+        self._interior = (ix0, iy0, ix1, iy1)
+        cx0, cy0 = ix0 + px(8), iy0 + px(6)
+        c.coords(self.win, cx0, cy0)
+        c.itemconfigure(self.win, width=max(10, ix1 - px(8) - cx0), height=max(10, iy1 - room - cy0))
+        c.tag_lower("frame")
+        rain = getattr(self, "_rain", None)
+        if rain and rain.alive:
+            if rain.box != self._interior:             # window resized: wake up
+                rain.stop()
+            else:
+                rain.settle()
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        root.title(f"Exile Advisor {VERSION} - PoE2")
+        root.geometry(f"{px(900)}x{px(800)}")         # refitted to the contents once they're built
+        root.minsize(px(820), px(600))
+        os.makedirs(APP_DIR, exist_ok=True)
+        self.settings = self._load_json(SETTINGS_PATH, {"overlay_seconds": 8, "watch": True, "min_ilvl": 1,
+                                                         "base_filter": "", "extra_bases": "",
+                                                         "hotkey": "ctrl+c",
+                                                         "panel_hotkey": "ctrl+shift+space",
+                                                         "panel_alpha": 0.5, "panel_clickthrough": False,
+                                                         "goals_hotkey": "", "goals_alpha": 0.6,
+                                                         "equip_hotkey": "ctrl+alt+c"})
+        try:
+            guide.SEARCH_LIMIT = max(30, min(250, int(self.settings.get("search_limit", 50))))
+        except (TypeError, ValueError):
+            pass
+        self.build = None
+        if os.path.exists(BUILD_PATH):
+            try:
+                self.build = eng.load_build(BUILD_PATH)
+            except Exception:
+                self.build = None
+        self.overlay = Overlay(root, self.settings)
+        self.dashboard = Dashboard(root, self.settings)
+        self.goals = GoalsPanel(root, self.settings)
+        self.dashboard.save_cb = self.goals.save_cb = self._save_settings
+        self.quickmenu = QuickMenu(self)
+        self.card = Card(root, self.settings, self._save_settings)
+        self.session = auto.Session()
+        self.boss_cards = bosses.load(APP_DIR)
+        self.zone_level = None
+        self.char_name = None
+        self._watch_pos = None         # byte position in the log the live watcher has read up to
+        self._watch_path = ""
+        self._watch_ticks = 0
+        self._boss_shown = {}          # area -> time a card was last shown (no repeats on every respawn)
+        self._death_hinted = set()
+        self.goals.copy_cb = self._copy_text
+        self.goals.search_cb = self.current_search
+        self.last_copy = None          # (text, time) for the copy-twice-to-equip gesture
+        self.area = None               # last area seen in the game log
+        self.last_check = 0.0
+        self.pending_tip = None        # level milestone tip shown with the next verdict
+        self.undo_stack = []           # [(slot, previous Item or None)]
+        self._log_cache = (None, None, {})
+        self.setup_until = (time.monotonic() + SETUP_MINUTES * 60) if self._gear_count() < 6 else 0
+        self.settings["move_mode"] = False
+        if self.settings.get("ui_version", 1) < 3:
+            self.settings["overlay_alpha"] = 0.5
+            self.settings.pop("pos_panel", None)
+            self.settings.pop("pos_goals", None)
+            self.settings["ui_version"] = 3
+            self._save_settings()
+        if self.settings.get("ui_version", 1) < 4:
+            # older versions asked for a profile by hand; switch everyone to automatic detection
+            if self.build and self.build.profile is not None:
+                self.build.profile["auto"] = True
+                self.settings["weights_locked"] = False
+                guide.recompute_weights(self.build)
+                eng.save_build(self.build, BUILD_PATH)
+            self.settings["ui_version"] = 4
+            self._save_settings()
+        if self.settings.get("ui_version", 1) < 5:
+            if float(self.settings.get("overlay_alpha", 0.5)) <= 0.5:
+                self.settings["overlay_alpha"] = 0.7     # 50% read too light over bright areas
+            self.settings["ui_version"] = 5
+            self._save_settings()
+        if self.settings.get("ui_version", 1) < 6:
+            # PoE2 reacts to G, H and M even with Ctrl+Shift held (skills, challenges, store): move those keys
+            for key, old, new in (("goals_hotkey", "ctrl+shift+g", ""),
+                                  ("hideall_hotkey", "ctrl+shift+h", "ctrl+shift+f7"),
+                                  ("move_hotkey", "ctrl+shift+m", "ctrl+shift+f8")):
+                if self.settings.get(key, old) == old:
+                    self.settings[key] = new
+            self.settings["ui_version"] = 6
+            self._save_settings()
+        if self.settings.get("ui_version", 1) < 8:
+            self.settings["panel_clickthrough"] = False     # panels can be dragged any time now
+        if self.settings.get("ui_version", 1) < 7:
+            # PoE2 also reacts to F-keys (F8 = screenshot): these now live in the Ctrl+Shift+E quick menu
+            for key, olds in (("goals_hotkey", ("ctrl+shift+g", "ctrl+shift+f6")),
+                              ("hideall_hotkey", ("ctrl+shift+h", "ctrl+shift+f7")),
+                              ("move_hotkey", ("ctrl+shift+m", "ctrl+shift+f8"))):
+                if self.settings.get(key, olds[0]) in olds:
+                    self.settings[key] = ""
+            self.settings["ui_version"] = 7
+            self._save_settings()
+        if self.settings.get("ui_version", 1) < 8:
+            self.settings["ui_version"] = 8
+            self._save_settings()
+        if self.settings.get("ui_version", 1) < 9:
+            # the darker PoE2 look becomes the default; a theme someone picked on purpose stays
+            if self.settings.get("theme", "Exile Magenta") == "Exile Magenta":
+                self.settings["theme"] = "Grim Iron"
+            self.settings["ui_version"] = 9
+            self._save_settings()
+        self.presses = queue.Queue()
+        self.hotkey_handle = None
+        self.panel_handle = None
+        self.goals_handle = None
+        self.equip_handle = None
+        self.extra_handles = []
+        self.last_press = 0.0
+        self._apply_theme_setting()
+        if "ui_size" not in self.settings:
+            # small screens (e.g. 1366x768 laptops) start a little smaller so Gear Goals fits
+            logical_h = self.root.winfo_screenheight() / max(BASE_SCALE, 1.0)
+            self.settings["ui_size"] = 100 if logical_h >= 900 else 85
+        set_ui_size(self.root, self.settings.get("ui_size", 100))
+        self._ui()
+        if self.build:
+            self._dedupe_slots()
+            self._update_from_log()      # one read at start-up so Home shows your level straight away
+            guide.recompute_weights(self.build) if not self.settings.get("weights_locked") else None
+        self._refresh_build_view()
+        self._fit_window()
+        if self._frameless():
+            self.root.after(100, self._keep_on_taskbar)
+        else:
+            dark_title_bar(self.root)
+        self._set_main_alpha(save=False)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close_button)
+        self._listen_for_second_copy()
+        self._arm_hotkey()
+        self._drain()
+        self.root.after(800, self._check_art)
+        self.session_unknown = 0
+        self.selfcheck = None
+        self._tidy_filter_folder()
+        self.welcome = None
+        if not self.settings.get("welcome_off", False):
+            self.root.after(600, self._open_welcome)
+        self._auto_backup()
+        self.root.after(6000, self._patch_check)
+        self.root.after(2500, self._watch_log)
+        self.root.after(15000, self._update_check)
+
+    # ---- live log watching: area, area level, deaths (only new lines, every few seconds)
+    WATCH_MS = 3000
+
+    def _watch_log(self):
+        try:
+            if self.settings.get("watch_log", True):
+                self._watch_ticks += 1
+                if not self._watch_path or self._watch_ticks % 20 == 0:   # re-find the log about once a minute
+                    path = auto.find_log(self.settings.get("log_path", ""))
+                    if path != self._watch_path:
+                        self._watch_path, self._watch_pos = path, None
+                        if path:
+                            area, lvl = auto.current_zone(path)
+                            self.zone_level = lvl
+                            if area:
+                                self.area = None
+                                self._enter_area(area, quiet=True)
+                if self._watch_path:
+                    events, self._watch_pos = auto.read_events(self._watch_path, self._watch_pos)
+                    self._on_log_events(events)
+        except Exception:
+            pass                       # a log hiccup must never stop the tool
+        self.root.after(self.WATCH_MS, self._watch_log)
+
+    def _on_log_events(self, events):
+        for ev in events:
+            kind = ev[0]
+            if kind == "area_level":
+                self.zone_level = ev[1]
+            elif kind == "area":
+                self._enter_area(ev[1])
+            elif kind == "level":
+                self.char_name = ev[1]
+                self.session.on_level(ev[3])
+            elif kind == "death":
+                if self.char_name and ev[1] != self.char_name:
+                    continue           # a party member, not you
+                n = self.session.on_death(self.area)
+                if n >= 3 and self.area not in self._death_hinted and self.settings.get("death_hints", True):
+                    self._death_hinted.add(self.area)
+                    self.card.show("A tough spot", [
+                        (f"{n} deaths in {self.area}.", WARN, True),
+                        ("Check Gear Goals: missing resistances or low life are the usual cause.", TEXT),
+                        ("It's fine to go back a zone, pick up a few upgrades and a level or two, then return.", TEXT),
+                        ("Boss fights: watch for its big attacks, dodge (Space), then punish.", DIM)], secs=16)
+
+    def _enter_area(self, area, quiet=False):
+        if area == self.area:
+            return
+        if self.area is not None:
+            self.dashboard.best.clear()          # new area: fresh vendor / drop sweep
+        self.area = area
+        self.session.on_area(area)
+        self.goals.zone_text = self._zone_text()
+        self.goals.refresh(self.build)
+        if quiet or not self.settings.get("boss_cards", True):
+            return
+        cards = bosses.for_area(self.boss_cards, area)
+        last = self._boss_shown.get(area, 0)
+        if cards and time.time() - last > 15 * 60:
+            self._boss_shown[area] = time.time()
+            self.show_boss_card(cards[0])
+
+    def _zone_text(self):
+        if not self.area:
+            return ""
+        return self.area + (f"  ·  area level {self.zone_level}" if self.zone_level else "")
+
+    def show_boss_card(self, c):
+        lines = []
+        for w_ in c["watch"]:
+            lines.append(("◆ " + w_, TEXT))
+        if c["bring"]:
+            lines.append("---")
+            lines.append(("Bring: " + ", ".join(c["bring"]), GOLD, True))
+        sub = f"Act {c['act']} boss" if c.get("act") else "Boss"
+        self.card.show(c["name"], lines, sub=sub, secs=max(14, int(self.settings.get("overlay_seconds", 8)) + 6),
+                       link=("Full fight on the wiki", bosses.wiki_url(c)))
+
+    def show_session(self):
+        lines = [(t, GOLD if i == 0 else TEXT, i == 0) for i, t in enumerate(self.session.summary())]
+        self.card.show("This session", lines, sub=self.char_name or "", secs=20)
+
+    def _check_art(self):
+        probs = check_art()
+        if probs:
+            self._flash("Frame art missing - skulls won't show. See the message box.")
+            messagebox.showwarning("Exile Advisor - frame art",
+                                   "The overlay frames will work, but without the frame and skull art:\n\n"
+                                   + "\n".join(probs) +
+                                   "\n\nFix: unzip the WHOLE ExileAdvisor.zip (right-click → Extract All) "
+                                   "so the 'assets' folder is next to exile_advisor.py.")
+
+    # ---------------- persistence
+    @staticmethod
+    def _load_json(path, default):
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+            default.update(d)
+        except Exception:
+            pass
+        return default
+
+    def _save_settings(self):
+        with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+            json.dump(self.settings, f, indent=2)
+
+    # ---------------- UI
+    def _ui(self):
+        apply_main_theme(self.root)
+        self._apply_frame_mode()
+        self.shell = MainFrame(self.root, frameless=self._frameless(), on_close=self._on_close_button,
+                               on_min=self._minimize, on_resized=lambda: setattr(self, "_user_sized", True))
+        host = self.shell.inner
+        nb = ttk.Notebook(host)
+        self.nb = nb
+        stf = ttk.Frame(nb, padding=10)        # Settings tab: hotkeys, opacity, positions
+        ttk.Label(stf, text="You don't need to change anything here. It's for tweaking hotkeys and how the "
+                            "overlays look.", style="Dim.TLabel").pack(anchor="w", pady=(0, 8))
+        top = ttk.Frame(stf, padding=6)
+        top.pack(fill="x")
+        self.status = tk.StringVar(value="")
+        self.watch_var = tk.BooleanVar(value=self.settings.get("watch", True))
+        ttk.Checkbutton(top, text="Overlay ON", variable=self.watch_var,
+                        command=self._toggle_watch).pack(side="left")
+        ttk.Label(top, text="   Hotkey:").pack(side="left")
+        self.hotkey_var = tk.StringVar(value=self.settings.get("hotkey", "ctrl+c"))
+        ttk.Entry(top, textvariable=self.hotkey_var, width=14).pack(side="left", padx=2)
+        ttk.Button(top, text="Set", command=self._set_hotkey).pack(side="left")
+        ttk.Button(top, text="Test with clipboard item", command=self._test_clipboard).pack(side="right")
+        top2 = ttk.Frame(stf, padding=(6, 0))
+        top2.pack(fill="x")
+        ttk.Label(top2, text="Full panel hotkey:").pack(side="left")
+        self.panel_hk_var = tk.StringVar(value=self.settings.get("panel_hotkey", "ctrl+shift+space"))
+        ttk.Entry(top2, textvariable=self.panel_hk_var, width=18).pack(side="left", padx=2)
+        ttk.Button(top2, text="Set", command=self._set_hotkey).pack(side="left")
+        ttk.Label(top2, text="   Overlay opacity:").pack(side="left")
+        self.alpha_var = tk.DoubleVar(value=overlay_alpha(self.settings))
+        ttk.Scale(top2, from_=0.3, to=1.0, variable=self.alpha_var, length=110,
+                  command=lambda _=None: self._save_panel_opts()).pack(side="left")
+        self.ct_var = tk.BooleanVar(value=self.settings.get("panel_clickthrough", False))
+        ttk.Checkbutton(top2, text="Clicks pass through panels (then drag them with Move overlays)", variable=self.ct_var,
+                        command=self._save_panel_opts).pack(side="left", padx=8)
+        ttk.Button(top2, text="Show/hide panel", command=lambda: self.dashboard.toggle(self.build)).pack(side="right")
+        top3 = ttk.Frame(stf, padding=(6, 4))
+        top3.pack(fill="x")
+        ttk.Label(top3, text="Gear goals hotkey:").pack(side="left")
+        self.goals_hk_var = tk.StringVar(value=self.settings.get("goals_hotkey", ""))
+        ttk.Entry(top3, textvariable=self.goals_hk_var, width=18).pack(side="left", padx=2)
+        ttk.Button(top3, text="Set", command=self._set_hotkey).pack(side="left")
+        top4 = ttk.LabelFrame(stf, text=" More hotkeys (they only control Exile Advisor, never the game) ", padding=6)
+        top4.pack(fill="x", pady=(8, 0))
+        self.extra_hk_vars = {}
+        for i, (key, default, label, _act) in enumerate(EXTRA_HOTKEYS):
+            ttk.Label(top4, text=label).grid(row=i, column=0, sticky="w", pady=2)
+            var = tk.StringVar(value=self.settings.get(key, default))
+            ttk.Entry(top4, textvariable=var, width=18).grid(row=i, column=1, sticky="w", padx=6)
+            self.extra_hk_vars[key] = var
+        ttk.Button(top4, text="Save hotkeys", command=self._set_hotkey).grid(row=len(EXTRA_HOTKEYS), column=1,
+                                                                            sticky="w", padx=6, pady=(4, 0))
+        ttk.Button(top3, text="Show/hide gear goals", command=lambda: self.goals.toggle(self.build)).pack(side="right")
+        self.move_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(top3, text="Move overlays (drag by the frame)", variable=self.move_var,
+                        command=self._toggle_move).pack(side="right", padx=10)
+        # messages show in the title plate, so nothing below moves when they come and go
+        def _status_changed(*_):
+            try:
+                self.shell.set_status(self.status.get().strip())
+            except (tk.TclError, AttributeError):
+                pass
+        self.status.trace_add("write", _status_changed)
+
+        nb.pack(fill="both", expand=True, padx=2, pady=(0, 2))
+        nb.bind("<<NotebookTabChanged>>", lambda e: self._fit_window(follow_tab=True))
+        self.root.after(0, _status_changed)
+
+        # --- Home tab: everything a new player needs, nothing to fill in
+        sh = ttk.Frame(nb, padding=14)
+        nb.add(sh, text="★ Home")
+        self.update_bar = ttk.Frame(sh)
+        self.update_text = tk.StringVar()
+        ttk.Label(self.update_bar, textvariable=self.update_text, style="Gold.TLabel").pack(side="left")
+        ttk.Button(self.update_bar, text="Update now…", command=self.start_update).pack(side="left", padx=10)
+        ttk.Button(self.update_bar, text="What's new",
+                   command=lambda: webbrowser.open((self._update_ready() or {}).get("url") or upd.RELEASES_PAGE)
+                   ).pack(side="left")
+        # cards: your character (with ✔/⚠ marks) and the keys, then what to do next
+        cards = ttk.Frame(sh)
+        cards.pack(fill="x")
+        self.home_first = cards
+        cc = self._card(cards, "Your character")
+        cc.pack(side="left", fill="both", expand=True, padx=(0, px(10)))
+        self.home_rows = []
+        for _ in range(4):
+            r = tk.Frame(cc.body, bg=BG2); r.pack(fill="x", pady=2)
+            mk = tk.Label(r, text="", bg=BG2, fg=DIM, font=(F, 11, "bold"), width=2, anchor="w")
+            mk.pack(side="left", anchor="n")
+            tv = tk.StringVar()
+            tk.Label(r, textvariable=tv, bg=BG2, fg=TEXT, font=(F, 10), justify="left", anchor="w",
+                     wraplength=px(560)).pack(side="left", fill="x")
+            self.home_rows.append((mk, tv))
+        kc = self._card(cards, "Quick keys")
+        kc.pack(side="left", fill="both")
+        for keys, what in (("Ctrl C", "check any item"), ("Ctrl Alt C", "I put this on"),
+                           ("Ctrl Shift E", "quick menu at your mouse"), ("Ctrl Shift Space", "full breakdown"),
+                           ("Ctrl Shift V", "copy vendor search")):
+            r = tk.Frame(kc.body, bg=BG2); r.pack(fill="x", pady=2)
+            for i, k in enumerate(keys.split()):
+                if i:
+                    tk.Label(r, text="+", bg=BG2, fg=DIM, font=(F, 9)).pack(side="left")
+                key_cap(r, k).pack(side="left")
+            tk.Label(r, text="  " + what, bg=BG2, fg=TEXT, font=(F, 10)).pack(side="left")
+        tk.Label(kc.body, text="change any key in Settings", bg=BG2, fg=FAINT, font=(F, 8, "italic")
+                 ).pack(anchor="w", pady=(4, 0))
+        self.next_card = self._card(sh, "Next up: what to upgrade")
+        self.next_card.pack(fill="x", pady=(px(10), 0))
+        hb = ttk.Frame(sh); hb.pack(fill="x", pady=10)
+        ttk.Button(hb, text="Make my loot filter", command=self._one_click_filter).pack(side="left")
+        ttk.Button(hb, text="Show gear goals", command=lambda: self.goals.toggle(self.build)).pack(side="left", padx=8)
+        ttk.Button(hb, text="Find game log…", command=self._pick_log).pack(side="left")
+        ttk.Button(hb, text="Set my level…", command=self._set_level).pack(side="left", padx=8)
+        ttk.Button(hb, text="Correct my build ▸", command=self._toggle_override).pack(side="right")
+        orow_ = ttk.Frame(sh); orow_.pack(fill="x", pady=(0, 6))
+        ttk.Label(orow_, text="Overlays:", style="Gold.TLabel").pack(side="left")
+        self.move_btn = ttk.Button(orow_, text="Move overlays", command=self._home_move)
+        self.move_btn.pack(side="left", padx=8)
+        ttk.Label(orow_, text="      This window:", style="Gold.TLabel").pack(side="left")
+        ttk.Label(orow_, text="  see-through").pack(side="left")
+        self.main_alpha_var = tk.DoubleVar(value=float(self.settings.get("main_alpha", 1.0)))
+        # a classic slider: drag it smoothly, or click beside the knob to nudge it a little.
+        # Left = see-through, right = solid, the same way round as the overlay slider.
+        tk.Scale(orow_, from_=0.6, to=1.0, resolution=0.01, orient="horizontal", showvalue=0,
+                 variable=self.main_alpha_var, length=px(200), sliderlength=px(22), width=px(12),
+                 bg=BG3, troughcolor=FIELD, activebackground=HOVER, highlightthickness=0, bd=1,
+                 relief="flat", command=lambda _=None: self._set_main_alpha()).pack(side="left", padx=6)
+        ttk.Label(orow_, text="solid").pack(side="left")
+
+        # Optional override, hidden unless asked for
+        self.override_frame = ttk.LabelFrame(sh, text=" Only if I guessed wrong ", padding=8)
+        prof = (self.build.profile if self.build else {}) or {}
+        grid = ttk.Frame(self.override_frame); grid.pack(fill="x")
+        self.p_cls = tk.StringVar(value=prof.get("cls", ""))
+        self.p_style = tk.StringVar(value=prof.get("style", ""))
+        self.p_elem = tk.StringVar(value=prof.get("element", ""))
+        self.p_def = tk.StringVar(value=prof.get("defence", "Auto (from my gear)"))
+        rows = [("Class", self.p_cls, guide.CLASSES, None),
+                ("How you deal damage", self.p_style, list(guide.STYLES), guide.STYLES),
+                ("Main element", self.p_elem, guide.ELEMENTS, None),
+                ("How you stay alive", self.p_def, list(guide.DEFENCES), guide.DEFENCES)]
+        for i, (lab, var, vals, hints) in enumerate(rows):
+            ttk.Label(grid, text=lab).grid(row=i, column=0, sticky="w", pady=3)
+            cb = ttk.Combobox(grid, textvariable=var, values=vals, state="readonly", width=24)
+            cb.grid(row=i, column=1, sticky="w", padx=8)
+            hint = ttk.Label(grid, text="", style="Dim.TLabel")
+            hint.grid(row=i, column=2, sticky="w")
+            if hints:
+                cb.bind("<<ComboboxSelected>>", lambda e, v=var, h=hint, hs=hints: h.configure(text=hs.get(v.get(), "")))
+        orow = ttk.Frame(self.override_frame); orow.pack(fill="x", pady=(8, 0))
+        ttk.Button(orow, text="Save my correction", command=self._save_profile).pack(side="left")
+        ttk.Button(orow, text="Go back to automatic", command=self._auto_profile).pack(side="left", padx=8)
+
+        # --- My gear tab: the gear list first; everything else tucked under Advanced
+        bt = ttk.Frame(nb, padding=8)
+        nb.add(bt, text="My gear")
+        grow = ttk.Frame(bt); grow.pack(fill="x")
+        ttk.Label(grow, text="What you're wearing", style="Gold.TLabel").pack(side="left")
+        ttk.Button(grow, text="Remove selected", command=self._remove_slot).pack(side="right")
+        ttk.Button(grow, text="Undo last gear change", command=self._undo_gear).pack(side="right", padx=6)
+        ttk.Label(bt, text="✓ = up to date.   ⟳ = saved by an older version: Ctrl+C it once in game to refresh.",
+                  style="Dim.TLabel").pack(anchor="w", pady=(2, 4))
+        self.slots_list = tk.Listbox(bt, height=14)
+        style_text(self.slots_list, mono=True)
+        self.slots_list.pack(fill="both", expand=True)
+        ttk.Button(bt, text="Advanced ▸", command=self._toggle_advanced).pack(anchor="e", pady=8)
+
+        adv = self.adv_frame = ttk.Frame(bt)
+        # Manual capture
+        cap = ttk.LabelFrame(adv, text=" Capture gear manually ", padding=6)
+        cap.pack(fill="x")
+        ttk.Label(cap, text="Not needed normally: empty slots fill themselves, and Ctrl+Alt+C saves an item "
+                            "as worn. Start/Stop force-saves every item you copy.",
+                  justify="left", style="Dim.TLabel", wraplength=px(820)).pack(anchor="w")
+        crow = ttk.Frame(cap); crow.pack(fill="x", pady=4)
+        self.capture_var = tk.BooleanVar(value=False)
+        self.capture_btn = ttk.Button(crow, text="▶ Start capturing gear", command=self._toggle_capture)
+        self.capture_btn.pack(side="left")
+        self.preset = tk.StringVar(value="Auto (from my gear)")
+        ttk.Button(crow, text="Clear all gear", command=self._clear_gear).pack(side="right")
+
+        # Character sheet numbers
+        st = ttk.LabelFrame(adv, text=" Character sheet numbers (only for exact resistance-cap warnings) ", padding=6)
+        st.pack(fill="x", pady=6)
+        self.stat_vars = {}
+        ps = self.build.player_stats if self.build else {}
+        def val(pob, over=None):
+            v = ps.get(pob)
+            if v is None:
+                return ""
+            return f"{v + ps.get(over, 0):g}" if over else f"{v:g}"
+        lvl_entered = self.build and (self.build.profile or {}).get("level_source") == "entered"
+        fields = [("Level", "level", str(self.build.level) if lvl_entered else ""),
+                  ("Fire res %", "fire_res", val("FireResist", "FireResistOverCap")),
+                  ("Cold res %", "cold_res", val("ColdResist", "ColdResistOverCap")),
+                  ("Lightning res %", "lightning_res", val("LightningResist", "LightningResistOverCap")),
+                  ("Chaos res %", "chaos_res", val("ChaosResist")),
+                  ("Str", "str", val("Str")), ("Dex", "dex", val("Dex")), ("Int", "int", val("Int"))]
+        for i, (lab, key, v) in enumerate(fields):
+            ttk.Label(st, text=lab).grid(row=0, column=i, padx=4, sticky="w")
+            var = tk.StringVar(value=v)
+            ttk.Entry(st, textvariable=var, width=8).grid(row=1, column=i, padx=4, sticky="w")
+            self.stat_vars[key] = var
+        ttk.Button(st, text="Save stats", command=self._save_stats).grid(row=1, column=len(fields), padx=8)
+
+        # PoB import, kept for guide builds
+        pob = ttk.LabelFrame(adv, text=" Compare against a guide build's PoB code instead ", padding=6)
+        pob.pack(fill="x")
+        prow = ttk.Frame(pob); prow.pack(fill="x")
+        self.code_txt = tk.Text(prow, height=2, wrap="char", width=70)
+        style_text(self.code_txt, mono=True)
+        self.code_txt.pack(side="left", fill="x", expand=True)
+        ttk.Button(prow, text="Load code", command=self._load_build).pack(side="left", padx=4)
+
+        wrow = ttk.Frame(adv)
+        wrow.pack(fill="x", pady=(8, 2))
+        ttk.Label(wrow, text="Stat priorities (worked out for you; 0 = ignore, 2 = top priority):").pack(side="left")
+        ttk.Button(wrow, text="Save weights", command=self._save_weights).pack(side="right")
+        ttk.Button(wrow, text="Auto weights", command=self._auto_weights).pack(side="right", padx=4)
+        wf = ttk.Frame(adv)
+        wf.pack(fill="both", expand=True)
+        self.weights_txt = tk.Text(wf, height=8)
+        style_text(self.weights_txt, mono=True)
+        self.weights_txt.pack(side="left", fill="both", expand=True)
+
+        # --- Loot filter tab
+        ft = ttk.Frame(nb, padding=10)
+        nb.add(ft, text="Loot filter")
+        ttk.Label(ft, text="Your build's loot filter", style="Gold.TLabel").pack(anchor="w")
+        ttk.Label(ft, text="NeverSink's filter (the most popular one) as the base, with your build's gear lit up on top. "
+                           "One button does it all.", style="Dim.TLabel").pack(anchor="w", pady=(0, 8))
+        fr = ttk.Frame(ft); fr.pack(fill="x")
+        self.f_base = tk.StringVar(value=self.settings.get("f_base", "NeverSink (recommended)"))
+        self.f_strict = tk.StringVar(value=self.settings.get("f_strict", "Auto (by my level)"))
+        self.f_style = tk.StringVar(value=self.settings.get("f_style", "Default"))
+        self.f_theme = tk.StringVar(value=self.settings.get("f_theme", "Exile Magenta"))
+        if self.f_base.get() == "My own filter file" and self.settings.get("base_filter"):
+            self.f_base.set("Your filter: " + os.path.splitext(os.path.basename(self.settings["base_filter"]))[0])
+        rows = [("Base filter", self.f_base, self._base_filter_choices()),
+                ("NeverSink strictness", self.f_strict, list(lf.STRICT_LABELS)),
+                ("NeverSink colour style", self.f_style, lf.STYLES),
+                ("Your build's highlight colours", self.f_theme, list(lf.THEMES))]
+        for i, (lab, var, vals) in enumerate(rows):
+            ttk.Label(fr, text=lab).grid(row=i, column=0, sticky="w", pady=3)
+            cb = ttk.Combobox(fr, textvariable=var, values=vals, state="readonly", width=26)
+            cb.grid(row=i, column=1, sticky="w", padx=8)
+            cb.bind("<<ComboboxSelected>>", lambda e: self._filter_opts_changed())
+        self.base_filter = tk.StringVar(value=self.settings.get("base_filter", ""))
+        ttk.Button(fr, text="Pick a filter file…", command=self._pick_filter).grid(row=0, column=2, sticky="w")
+        ttk.Label(ft, text="Prefer another filter, like Cyberion's or Pecham's (both on the PoE forums)? Download it into "
+                           "your PoE2 folder (Documents\\My Games\\Path of Exile 2), then pick it as the Base filter: "
+                           "Exile Advisor adds your build's highlights on top of it. Your own custom filters work the same way.",
+                  style="Dim.TLabel", wraplength=px(840), justify="left").pack(anchor="w", pady=(6, 0))
+        self.strict_hint = ttk.Label(fr, text="", style="Dim.TLabel")
+        self.strict_hint.grid(row=1, column=2, sticky="w")
+        # theme preview: how your build's drops will look on the ground
+        self.theme_prev = tk.Canvas(ft, height=px(64), bg="#1a1712", highlightthickness=1,
+                                    highlightbackground=BRONZE_DIM)
+        self.theme_prev.pack(fill="x", pady=8)
+        opts = ttk.Frame(ft); opts.pack(fill="x")
+        self.f_sounds = tk.BooleanVar(value=self.settings.get("f_sounds", True))
+        self.f_hide = tk.BooleanVar(value=self.settings.get("f_hide", True))
+        self.unid_var = tk.BooleanVar(value=self.settings.get("use_unid_tier", True))
+        for txt, var in (("Play sounds for my build's drops", self.f_sounds),
+                         ("Hide white/blue gear my build can't use (rares and uniques always show)", self.f_hide),
+                         ("Extra-loud chase tier for top-tier rares on my bases", self.unid_var)):
+            ttk.Checkbutton(opts, text=txt, variable=var, command=self._filter_opts_changed).pack(anchor="w")
+        br = ttk.Frame(ft); br.pack(fill="x", pady=10)
+        ttk.Button(br, text="Write my loot filter", command=self._one_click_filter).pack(side="left")
+        ttk.Button(br, text="Download / update NeverSink", command=lambda: self._download_neversink(True)).pack(
+            side="left", padx=8)
+        self.ns_status = ttk.Label(br, text="", style="Dim.TLabel")
+        self.ns_status.pack(side="left", padx=8)
+        ttk.Label(ft, text="In game: Options → Game → Item Filter → pick 'ExileAdvisor'. It rewrites itself when "
+                           "you change gear; re-pick it in the menu to load the newest version.",
+                  style="Dim.TLabel", wraplength=px(840), justify="left").pack(anchor="w")
+        ttk.Label(ft, text="Game filters can't change the font itself, only size, colours, beams, map icons and sounds.",
+                  style="Dim.TLabel").pack(anchor="w", pady=(2, 0))
+
+        ttk.Separator(ft).pack(fill="x", pady=10)
+        ttk.Label(ft, text="Vendor / stash search (paste into the search box to highlight your stats):").pack(anchor="w")
+        self.vendor_var = tk.StringVar()
+        vr = ttk.Frame(ft); vr.pack(fill="x", pady=4)
+        ttk.Entry(vr, textvariable=self.vendor_var, width=80).pack(side="left")
+        ttk.Button(vr, text="Copy", command=self._copy_vendor).pack(side="left", padx=4)
+        pr = ttk.Frame(ft); pr.pack(fill="x", pady=2)
+        ttk.Label(pr, text="Search for:").pack(side="left")
+        names = [n for _k, n, _s in guide.SEARCH_PRESETS]
+        cur = dict((k, n) for k, n, _ in guide.SEARCH_PRESETS).get(self.settings.get("search_preset", "smart"), "Smart")
+        self.preset_var = tk.StringVar(value=cur)
+        cb = ttk.Combobox(pr, textvariable=self.preset_var, values=names, state="readonly", width=16)
+        cb.pack(side="left", padx=4)
+        cb.bind("<<ComboboxSelected>>", lambda e: self._preset_changed())
+        ttk.Label(pr, text="   My own search:").pack(side="left")
+        self.custom_search_var = tk.StringVar(value=self.settings.get("custom_search", ""))
+        ce = ttk.Entry(pr, textvariable=self.custom_search_var, width=34)
+        ce.pack(side="left", padx=4)
+        ce.bind("<FocusOut>", lambda e: self._preset_changed())
+        ce.bind("<Return>", lambda e: self._preset_changed())
+        lr = ttk.Frame(ft); lr.pack(fill="x", pady=(2, 0))
+        ttk.Label(lr, text="The game's search box holds").pack(side="left")
+        self.search_limit_var = tk.IntVar(value=int(self.settings.get("search_limit", 50)))
+        sl = ttk.Spinbox(lr, from_=30, to=250, increment=10, width=5, textvariable=self.search_limit_var,
+                         command=self._search_limit_changed)
+        sl.pack(side="left", padx=4)
+        sl.bind("<FocusOut>", lambda e: self._search_limit_changed())
+        ttk.Label(lr, text="characters (50 today; raise it if a patch allows more and the search fits more goals)",
+                  style="Dim.TLabel").pack(side="left")
+        ttk.Label(ft, text='Own search tip: short pieces of item text joined with | for "or", e.g.  "m li|movem|'
+                           'cold r"  (life, movement speed, cold res).', style="Dim.TLabel").pack(anchor="w")
+        self.root.after(200, self._filter_opts_changed)
+
+        # --- Build basics tab
+        bb = ttk.Frame(nb, padding=8)
+        nb.add(bb, text="Tips")
+        self.basics_txt = tk.Text(bb, wrap="word", height=20)
+        style_text(self.basics_txt)
+        self.basics_txt.configure(padx=12, pady=10)
+        self.basics_txt.tag_configure("h", foreground=GOLD, font=(F, 12, "bold"), spacing1=10, spacing3=4)
+        self.basics_txt.tag_configure("b", foreground=TEXT, font=(F, 10), lmargin1=12, lmargin2=26, spacing3=3)
+        self.basics_txt.tag_configure("title", foreground=TITLE_COL, font=(F, 15, "bold"), spacing1=6, spacing3=2)
+        self.basics_txt.tag_configure("dim", foreground=DIM, font=(F, 9, "italic"), lmargin1=12, spacing3=2)
+        self.basics_txt.pack(fill="both", expand=True)
+
+        ttk.Separator(stf).pack(fill="x", pady=10)
+        ex = ttk.Frame(stf, padding=6); ex.pack(fill="x")
+        ttk.Label(ex, text="Popup stays for").pack(side="left")
+        self.popup_secs = tk.StringVar(value=str(self.settings.get("overlay_seconds", 8)))
+        sp = ttk.Spinbox(ex, from_=3, to=30, textvariable=self.popup_secs, width=4, command=self._save_popup_secs)
+        sp.pack(side="left", padx=4)
+        sp.bind("<FocusOut>", lambda e: self._save_popup_secs())
+        ttk.Label(ex, text="seconds").pack(side="left")
+        ex2 = ttk.Frame(stf, padding=6); ex2.pack(fill="x")
+        self.startup_var = tk.BooleanVar(value=os.path.exists(self._startup_path()) if sys.platform == "win32" else False)
+        ttk.Checkbutton(ex2, text="Start Exile Advisor with Windows", variable=self.startup_var,
+                        command=self._toggle_startup).pack(side="left")
+        ttk.Button(ex2, text="Put a shortcut on my desktop", command=self._desktop_shortcut).pack(side="left", padx=10)
+        self.twice_var = tk.BooleanVar(value=self.settings.get("copy_twice_equip", False))
+        ttk.Checkbutton(ex2, text="Ctrl+C twice on an upgrade = I put it on", variable=self.twice_var,
+                        command=lambda: (self.settings.__setitem__("copy_twice_equip", self.twice_var.get()),
+                                         self._save_settings())).pack(side="left", padx=10)
+        ex4 = ttk.Frame(stf, padding=6); ex4.pack(fill="x")
+        for i, (key, label) in enumerate((("watch_log", "Follow the game log as I play"),
+                                          ("boss_cards", "Boss card when I enter a boss area"),
+                                          ("death_hints", "A hint after 3 deaths in one area"),
+                                          ("check_updates", "Tell me when a new version is out"),
+                                          ("ns_auto_update", "Keep NeverSink's filter up to date"),
+                                          ("x_hides", "The window's ✕ hides it (Exit is in the quick menu)"),
+                                          ("frameless", "Frame art as the window border (untick: classic Windows border)"))):
+            var = tk.BooleanVar(value=self.settings.get(key, True))
+            ttk.Checkbutton(ex4, text=label, variable=var,
+                            command=lambda k=key, v=var: (self.settings.__setitem__(k, v.get()),
+                                                          self._save_settings(),
+                                                          k == "frameless" and self.root.after(
+                                                              10, self._frame_mode_changed))).grid(
+                row=i // 3, column=i % 3, sticky="w", padx=(0, 18), pady=1)
+            setattr(self, key + "_var", var)
+        ex3 = ttk.Frame(stf, padding=6); ex3.pack(fill="x")
+        ttk.Button(ex3, text="Report a problem…", command=self._report_problem).pack(side="left")
+        ttk.Button(ex3, text="Open my data folder", command=lambda: open_folder(APP_DIR)).pack(side="left", padx=8)
+        ttk.Button(ex3, text="Back up my setup…", command=self._backup).pack(side="left")
+        ttk.Button(ex3, text="Restore…", command=self._restore).pack(side="left", padx=8)
+        ttk.Button(ex3, text="Check for updates now", command=lambda: self._update_check(force=True)).pack(side="left")
+        ttk.Button(ex3, text="Reset everything…", command=self._reset_all).pack(side="right")
+        self._theme_ui(stf)
+        ttk.Label(stf, text=f"Exile Advisor {VERSION}", style="Dim.TLabel").pack(anchor="e", pady=(10, 0))
+        nb.add(stf, text="Settings")
+
+        # --- How to tab
+        ht = ttk.Frame(nb, padding=8)
+        nb.add(ht, text="How to")
+        help_txt = tk.Text(ht, wrap="word", height=20)
+        style_text(help_txt)
+        help_txt.configure(padx=10, pady=8)
+        self._fill_howto(help_txt)
+        help_txt.configure(state="disabled")
+        hb = ttk.Frame(ht); hb.pack(fill="x", pady=(0, 6))
+        ttk.Button(hb, text="Run Self-check…", command=self._open_selfcheck).pack(side="left")
+        ttk.Button(hb, text="About Exile Advisor", command=self._open_welcome).pack(side="right")
+        ttk.Label(hb, text="  Checks that everything works on your PC (takes a minute in game).",
+                  style="Dim.TLabel").pack(side="left")
+        help_txt.pack(fill="both", expand=True)
+
+    # ---------------- actions
+    def _card(self, parent, title):
+        """A framed panel with a gold heading, for the Home tab. Put widgets in card.body."""
+        outer = tk.Frame(parent, bg=BG2, highlightthickness=1, highlightbackground=BRONZE_DIM, bd=0)
+        hdr = tk.Frame(outer, bg=BG2); hdr.pack(fill="x", padx=px(12), pady=(px(8), 0))
+        tk.Label(hdr, text=title, bg=BG2, fg=GOLD, font=(F, 12, "bold")).pack(side="left")
+        tk.Frame(outer, bg=BRONZE_DIM, height=1).pack(fill="x", padx=px(12), pady=(px(4), px(8)))
+        outer.body = tk.Frame(outer, bg=BG2)
+        outer.body.pack(fill="both", expand=True, padx=px(12), pady=(0, px(10)))
+        return outer
+
+    def _flash(self, msg, secs=6):
+        """Show a message for a few seconds. A newer message is never cleared early by an older one's timer."""
+        self.status.set(msg)
+        self._flash_id = getattr(self, "_flash_id", 0) + 1
+        mine = self._flash_id
+        self.root.after(int(secs * 1000), lambda: self._flash_id == mine and self.status.set(""))
+
+    def _toggle_watch(self):
+        self.settings["watch"] = self.watch_var.get()
+        self._save_settings()
+        self._arm_hotkey()
+
+    # ---- settings extras
+    def _save_popup_secs(self):
+        try:
+            self.settings["overlay_seconds"] = max(3, min(30, int(self.popup_secs.get())))
+            self._save_settings()
+        except ValueError:
+            pass
+
+    @staticmethod
+    def _startup_path():
+        return os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs",
+                            "Startup", "Exile Advisor.cmd")
+
+    @staticmethod
+    def _launcher_text():
+        here = os.path.dirname(os.path.abspath(__file__))
+        pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+        exe = f'"{pyw}"' if os.path.exists(pyw) else "pythonw"
+        return f'@echo off\r\ncd /d "{here}"\r\nstart "" {exe} "{os.path.join(here, "exile_advisor.py")}"\r\n'
+
+    def _toggle_startup(self):
+        path = self._startup_path()
+        try:
+            if self.startup_var.get():
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(self._launcher_text())
+                self._flash("Exile Advisor will start with Windows")
+            elif os.path.exists(path):
+                os.remove(path)
+                self._flash("Exile Advisor won't start with Windows any more")
+        except OSError as e:
+            messagebox.showerror("Exile Advisor", f"Couldn't change the startup setting:\n{e}")
+
+    def _desktop_shortcut(self):
+        desk = os.path.join(os.path.expanduser("~"), "Desktop")
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                buf = ctypes.create_unicode_buffer(260)
+                ctypes.windll.shell32.SHGetFolderPathW(None, 0x10, None, 0, buf)   # CSIDL_DESKTOPDIRECTORY
+                desk = buf.value or desk
+            except Exception:
+                pass
+        try:
+            with open(os.path.join(desk, "Exile Advisor.cmd"), "w", encoding="utf-8") as f:
+                f.write(self._launcher_text())
+            messagebox.showinfo("Exile Advisor", "Shortcut added to your desktop: 'Exile Advisor'.")
+        except OSError as e:
+            messagebox.showerror("Exile Advisor", f"Couldn't create the shortcut:\n{e}")
+
+    def _report_problem(self):
+        messagebox.showinfo("Exile Advisor", "Opening your Exile Advisor folder.\n\nSend these with a screenshot:\n"
+                            "  • error.log  (anything that went wrong)\n"
+                            "  • unknown_mods.txt  (item lines I couldn't read yet)\n\n"
+                            "Nothing personal is in them: just item text and error details.")
+        open_folder(APP_DIR)
+
+    # ---------------- patch-day refresh, unknown lines
+    def _note_unknown(self, item):
+        n = log_unknown(item.unknown)
+        self.session_unknown = getattr(self, "session_unknown", 0) + n
+        if self.session_unknown >= 3 and not getattr(self, "_warned_unknown", False):
+            self._warned_unknown = True
+            self.pending_tip = ("Some item lines are new to me (maybe a game patch), so a few verdicts may "
+                                "undercount. Settings → Report a problem has the list so they can be added.")
+
+    # ---- updates: a daily look at GitHub Releases; installing only happens when you click Update now
+    def _update_check(self, force=False):
+        """Once a day: is there a newer Exile Advisor on GitHub? Only says so; never downloads by itself."""
+        if not self.settings.get("check_updates", True) and not force:
+            return
+        today = time.strftime("%Y-%m-%d")
+        if self.settings.get("update_checked") == today and not force:
+            self._show_update_bar()
+            return
+        box = {}
+
+        def work():
+            try:
+                box["r"] = upd.latest_release()
+            except Exception:
+                box["r"] = None              # offline or no releases yet: try again tomorrow
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll(tries=0):
+            if "r" not in box:
+                if tries < 60:
+                    self.root.after(500, lambda: poll(tries + 1))
+                return
+            if box["r"] is None:
+                if force:
+                    self._flash("Couldn't reach GitHub to check for updates. Try again later.")
+                return
+            self.settings["update_checked"] = today
+            rel = box["r"]
+            if rel.get("tag") and upd.version_key(rel["tag"]) > upd.version_key(VERSION):
+                self.settings["update_available"] = rel
+            else:
+                self.settings.pop("update_available", None)
+                if force:
+                    self._flash(f"You have the latest version ({VERSION}).")
+            self._save_settings()
+            self._show_update_bar()
+            rel = self.settings.get("update_available")
+            if rel and self.settings.get("update_seen") != rel["tag"]:
+                self.settings["update_seen"] = rel["tag"]
+                self._save_settings()
+                self.card.show("New version", [
+                    (f"Exile Advisor {rel['tag'].lstrip('vV')} is out (you have {VERSION}).", GOLD, True),
+                    ("Click Update now: it downloads from GitHub, checks it, and restarts. Your gear and settings stay.",
+                     TEXT),
+                    ("You can also update later from the quick menu or the Home tab.", DIM)],
+                    secs=20, link=("Update now…", self.start_update))
+        poll()
+
+    def _update_ready(self):
+        rel = self.settings.get("update_available")
+        if rel and upd.version_key(rel.get("tag", "")) > upd.version_key(VERSION):
+            return rel
+        return None
+
+    def _show_update_bar(self):
+        bar = getattr(self, "update_bar", None)
+        if bar is None:
+            return
+        rel = self._update_ready()
+        if rel:
+            self.update_text.set(f"⬆  Exile Advisor {rel['tag'].lstrip('vV')} is out (you have {VERSION}).")
+            if not bar.winfo_ismapped():
+                bar.pack(fill="x", pady=(0, 10), before=self.home_first)
+        elif bar.winfo_ismapped():
+            bar.pack_forget()
+
+    def start_update(self):
+        """Only ever runs from your click. Confirms, then downloads, verifies, installs and restarts."""
+        rel = self._update_ready()
+        if not rel:
+            self._flash("No update waiting. Settings → Check for updates now.")
+            return
+        if getattr(self, "_updating", False):
+            return
+        self._extra_action("window") if not self.root.winfo_viewable() else None
+        tag = rel["tag"].lstrip("vV")
+        if not messagebox.askyesno(
+                "Update Exile Advisor",
+                f"Update from {VERSION} to {tag}?\n\n"
+                "Exile Advisor will download the new version from its GitHub page, check it against the "
+                "published checksum, save a copy of your current version, install the new one and restart.\n\n"
+                "Your gear, settings and themes are kept. Nothing in the game is touched.",
+                parent=self.root):
+            return
+        self._updating = True
+        box = {}
+        install_dir = os.path.dirname(os.path.abspath(__file__))
+        work_dir = os.path.join(APP_DIR, "updates")
+
+        def work():
+            try:
+                box["err"] = upd.update_to(rel, install_dir, work_dir,
+                                           progress=lambda m: box.__setitem__("msg", m))
+            except Exception as e:
+                box["err"] = f"couldn't download it ({str(e)[:80]})"
+
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll():
+            if "msg" in box:
+                self.status.set("Updating: " + box["msg"])
+            if "err" not in box:
+                self.root.after(300, poll)
+                return
+            self._updating = False
+            if box["err"]:
+                self.status.set("")
+                if messagebox.askyesno("Update stopped",
+                                       f"The update was stopped: {box['err']}.\n\nYour current version still "
+                                       "works. Open the release page to update by hand?", parent=self.root):
+                    webbrowser.open(rel.get("url") or upd.RELEASES_PAGE)
+                return
+            self.settings.pop("update_available", None)
+            self._save_settings()
+            messagebox.showinfo("Updated", f"Exile Advisor {tag} is installed. It will restart now.\n\n"
+                                "(A copy of your previous version is in your data folder, under updates.)",
+                                parent=self.root)
+            self._restart()
+        poll()
+
+    def _restart(self):
+        try:
+            if keyboard is not None:
+                keyboard.unhook_all()
+        except Exception:
+            pass
+        try:
+            self.root._instance_lock.close()       # let the new copy start
+        except Exception:
+            pass
+        script = os.path.abspath(__file__)
+        try:
+            import subprocess
+            exe = sys.executable
+            if exe.lower().endswith("python.exe") and os.path.exists(exe[:-10] + "pythonw.exe"):
+                exe = exe[:-10] + "pythonw.exe"
+            subprocess.Popen([exe, script], cwd=os.path.dirname(script), close_fds=True)
+        except Exception as e:
+            log_error("restart", str(e))
+            messagebox.showinfo("Exile Advisor", "Updated. Please start Exile Advisor again.", parent=self.root)
+        self.root.destroy()
+
+    def quit_app(self):
+        """Close Exile Advisor cleanly (quick menu → Exit). Settings are already saved as you change them."""
+        try:
+            self._save_settings()
+        except OSError:
+            pass
+        try:
+            if keyboard is not None:
+                keyboard.unhook_all()
+        except Exception:
+            pass
+        try:
+            self.root._instance_lock.close()
+        except Exception:
+            pass
+        self.root.destroy()
+
+    def _patch_check(self):
+        """Once a day: has NeverSink published a new filter (usually right after a game patch)?"""
+        if not self.settings.get("ns_auto_update", True) or not self.settings.get("filter_made"):
+            return
+        if not self.settings.get("f_base", "NeverSink").startswith("NeverSink"):
+            return
+        today = time.strftime("%Y-%m-%d")
+        if self.settings.get("ns_checked") == today:
+            return
+        self._ns_result = None
+
+        def work():
+            try:
+                latest = lf.latest_neversink_sha()
+                have = lf.installed_neversink_sha(NS_DIR)
+                if latest and latest != have:
+                    lf.download_neversink(NS_DIR)
+                    self._ns_result = "updated"
+                else:
+                    self._ns_result = "same"
+            except Exception as e:          # offline: try again tomorrow
+                self._ns_result = "error:" + str(e)[:80]
+        threading.Thread(target=work, daemon=True).start()
+        self._poll_patch(today)
+
+    def _poll_patch(self, today, tries=0):
+        r = getattr(self, "_ns_result", None)
+        if r is None and tries < 240:
+            self.root.after(500, lambda: self._poll_patch(today, tries + 1))
+            return
+        if r and not r.startswith("error"):
+            self.settings["ns_checked"] = today
+            self._save_settings()
+        if r == "updated":
+            self._one_click_filter(quiet=True)
+            msg = ("NeverSink released a new filter (often after a game patch), so I rebuilt your loot filter. "
+                   "Re-pick 'ExileAdvisor' in Options → Game → Item Filter to load it.")
+            self.pending_tip = msg
+            self._flash(msg)
+            if hasattr(self, "ns_status"):
+                self.ns_status.configure(text="NeverSink: updated today")
+
+    # ---------------- backup / restore
+    BACKUP_FILES = ("build.json", "settings.json")
+
+    def _write_backup(self, path):
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            for n in self.BACKUP_FILES:
+                fp = os.path.join(APP_DIR, n)
+                if os.path.isfile(fp):
+                    z.write(fp, n)
+            z.writestr("exile_advisor_backup.txt", f"Exile Advisor {VERSION} backup {time.strftime('%Y-%m-%d %H:%M')}")
+
+    def _tidy_filter_folder(self):
+        """Older versions saved every NeverSink version into the game's filter folder, cluttering the game's
+        filter list. Move the ones I downloaded (marked by the licence file I saved) into my own folder."""
+        if not os.path.isdir(POE2_DIR):
+            return
+        markers = [m for m in ("NeverSink-LICENSE.txt", "NeverSink-version.txt") if os.path.isfile(os.path.join(POE2_DIR, m))]
+        if not markers:
+            return              # never touch NeverSink files you put there yourself
+        try:
+            os.makedirs(NS_DIR, exist_ok=True)
+            moved = 0
+            for f in os.listdir(POE2_DIR):
+                if (f.startswith("NeverSink's filter 2") and f.endswith(".filter")) or f in markers:
+                    dst = os.path.join(NS_DIR, f)
+                    if os.path.exists(dst):
+                        os.remove(dst)
+                    os.replace(os.path.join(POE2_DIR, f), dst)
+                    moved += f.endswith(".filter")
+            if moved:
+                self._flash(f"Tidied the game's filter list: moved {moved} NeverSink versions into my own folder")
+        except OSError as e:
+            log_error("tidy filter folder", str(e))
+
+    def _auto_backup(self):
+        """A quiet daily copy of your gear and settings (keeps the last 7 days) in your data folder."""
+        if not os.path.isfile(BUILD_PATH):
+            return
+        try:
+            bdir = os.path.join(APP_DIR, "backups")
+            os.makedirs(bdir, exist_ok=True)
+            path = os.path.join(bdir, time.strftime("%Y-%m-%d") + ".zip")
+            if not os.path.exists(path):
+                self._write_backup(path)
+            for old in sorted(f for f in os.listdir(bdir) if f.endswith(".zip"))[:-7]:
+                os.remove(os.path.join(bdir, old))
+        except OSError:
+            pass
+
+    def _backup(self):
+        path = filedialog.asksaveasfilename(title="Save Exile Advisor backup", defaultextension=".zip",
+                                            initialfile=f"ExileAdvisor-backup-{time.strftime('%Y-%m-%d')}.zip",
+                                            filetypes=[("Exile Advisor backup", "*.zip")])
+        if not path:
+            return
+        try:
+            self._write_backup(path)
+        except OSError as e:
+            messagebox.showerror("Exile Advisor", f"Couldn't save the backup:\n{e}")
+            return
+        messagebox.showinfo("Exile Advisor", "Backed up your gear and settings.\n\n"
+                            "To bring them back (new PC, Windows reinstall): Settings → Restore… and pick this file.")
+
+    def _restore(self, path=None):
+        path = path or filedialog.askopenfilename(
+            title="Pick an Exile Advisor backup",
+            initialdir=os.path.join(APP_DIR, "backups") if os.path.isdir(os.path.join(APP_DIR, "backups")) else None,
+            filetypes=[("Exile Advisor backup", "*.zip")])
+        if not path:
+            return False
+        try:
+            with zipfile.ZipFile(path) as z:
+                names = set(z.namelist())
+                if "exile_advisor_backup.txt" not in names:
+                    raise ValueError("That isn't an Exile Advisor backup file.")
+                data = {n: z.read(n) for n in self.BACKUP_FILES if n in names}
+            new_settings = json.loads(data["settings.json"]) if "settings.json" in data else None
+            if "build.json" in data:
+                json.loads(data["build.json"])          # make sure it's valid before replacing anything
+        except Exception as e:
+            messagebox.showerror("Exile Advisor", f"Couldn't restore that file:\n{e}")
+            return False
+        self._write_backup(os.path.join(APP_DIR, "before-restore.zip"))     # safety net
+        for n, raw in data.items():
+            with open(os.path.join(APP_DIR, n), "wb") as f:
+                f.write(raw)
+        if new_settings is not None:
+            self.settings.clear()            # overlays share this dict, so update it in place
+            self.settings.update(new_settings)
+            self.settings["move_mode"] = False
+        self.build = eng.load_build(BUILD_PATH) if os.path.isfile(BUILD_PATH) else None
+        if self.build:
+            self._dedupe_slots()
+        self.undo_stack = []
+        self._refresh_build_view()
+        self._arm_hotkey()
+        self._flash("Restored your gear and settings from the backup")
+        return True
+
+    def _preset_changed(self):
+        by_name = dict((n, k) for k, n, _ in guide.SEARCH_PRESETS)
+        self.settings["search_preset"] = by_name.get(self.preset_var.get(), "smart")
+        self.settings["custom_search"] = self.custom_search_var.get().strip()
+        self._save_settings()
+        self.vendor_var.set(self.current_search()[1])
+        if self.goals.visible:
+            self.goals.toggle(self.build); self.goals.toggle(self.build)
+
+    def _search_limit_changed(self):
+        try:
+            n = max(30, min(250, int(self.search_limit_var.get())))
+        except (tk.TclError, ValueError):
+            return
+        self.settings["search_limit"] = n
+        guide.SEARCH_LIMIT = n
+        self._save_settings()
+        self._preset_changed()
+
+    def search_text(self, preset):
+        return guide.vendor_search_preset(self.build, preset, self.settings.get("custom_search", ""))
+
+    def current_search(self):
+        key = self.settings.get("search_preset", "smart")
+        text = self.search_text(key)
+        if not text:                     # 'My own' picked but empty: fall back to Smart
+            key, text = "smart", self.search_text("smart")
+        return dict((k, n) for k, n, _ in guide.SEARCH_PRESETS).get(key, "Smart"), text
+
+    def _copy_text(self, text):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        self._flash("Vendor search copied: click the vendor's search box and press Ctrl+V")
+
+    def _fill_howto(self, t):
+        """Contents at the top (click to jump), then each 'How do I…' section with a gold heading."""
+        t.tag_configure("h", foreground=GOLD, font=(F, 13, "bold"), spacing1=px(10), spacing3=px(2))
+        t.tag_configure("toc", foreground=MAGENTA_SOFT, font=(F, 10, "underline"))
+        t.tag_configure("title", foreground=TITLE_COL, font=(F, 15, "bold"))
+        t.tag_configure("body", foreground=TEXT, font=(F, 10), lmargin1=px(8), lmargin2=px(8))
+        t.insert("end", "How to use Exile Advisor\n", "title")
+        t.insert("end", "Click a topic to jump to it.\n\n", "body")
+        for i, (head, _body) in enumerate(HOWTO):
+            tag = f"toc{i}"
+            t.insert("end", f"  {head}\n", ("toc", tag))
+            t.tag_bind(tag, "<Button-1>", lambda e, m=f"sec{i}": t.see(m) or t.yview(m))
+        for i, (head, body) in enumerate(HOWTO):
+            t.insert("end", "\n")
+            t.mark_set(f"sec{i}", "end-1c")
+            t.mark_gravity(f"sec{i}", "left")
+            t.insert("end", head + "\n", "h")
+            t.insert("end", body.strip("\n") + "\n", "body")
+
+    # ---------------- themes
+    def _apply_theme_setting(self):
+        self.themes = th.all_themes(APP_DIR)
+        name = self.settings.get("theme", th.DEFAULT)
+        if name not in self.themes:
+            name = th.DEFAULT
+        apply_palette(self.themes[name])
+        return name
+
+    def _theme_ui(self, parent):
+        tf = ttk.LabelFrame(parent, text=" Look: theme and size (this window, the panels and popups) ", padding=6)
+        tf.pack(fill="x", pady=(8, 0))
+        row = ttk.Frame(tf); row.pack(fill="x")
+        self.theme_var = tk.StringVar(value=self.settings.get("theme", th.DEFAULT)
+                                      if self.settings.get("theme", th.DEFAULT) in self.themes else th.DEFAULT)
+        self.theme_cb = ttk.Combobox(row, textvariable=self.theme_var, values=list(self.themes), state="readonly",
+                                     width=22)
+        self.theme_cb.pack(side="left")
+        self.theme_cb.bind("<<ComboboxSelected>>", lambda e: self._set_theme(self.theme_var.get()))
+        ttk.Button(row, text="Make my own…", command=self._make_theme).pack(side="left", padx=(10, 4))
+        ttk.Button(row, text="Load a theme file…", command=self._load_theme_file).pack(side="left", padx=4)
+        ttk.Button(row, text="Reload themes", command=self._reload_themes).pack(side="left", padx=4)
+        srow = ttk.Frame(tf); srow.pack(fill="x", pady=(6, 0))
+        ttk.Label(srow, text="Size:").pack(side="left")
+        self.size_var = tk.StringVar(value=f"{UI_SIZE}%")
+        scb = ttk.Combobox(srow, textvariable=self.size_var, state="readonly", width=7,
+                           values=[f"{p}%" for p in (80, 85, 90, 100, 110, 125, 140, 150)])
+        scb.pack(side="left", padx=4)
+        scb.bind("<<ComboboxSelected>>", lambda e: self._set_size(int(self.size_var.get().rstrip("%"))))
+        ttk.Label(srow, text="  bigger for a TV or couch, smaller for a laptop.", style="Dim.TLabel").pack(side="left")
+
+        self.swatch = tk.Canvas(tf, height=px(26), bg=BG, highlightthickness=0)
+        self.swatch.pack(fill="x", pady=(6, 0))
+        self.swatch.bind("<Configure>", lambda e: self._draw_swatch())
+        ttk.Label(tf, text="Item rarity and UPGRADE/DOWNGRADE colours stay as in the game. "
+                           "Your loot filter has its own colours on the Loot filter tab.",
+                  style="Dim.TLabel").pack(anchor="w", pady=(4, 0))
+
+    def _draw_swatch(self):
+        c = self.swatch
+        c.delete("all")
+        pal = self.themes.get(self.theme_var.get(), th.THEMES[th.DEFAULT])
+        keys = ["bg", "bg3", "trim", "heading", "text", "dim", "mods", "accent", "accent_soft", "title", "hover"]
+        w = max(1, c.winfo_width()) / len(keys)
+        for i, k in enumerate(keys):
+            c.create_rectangle(i * w, 0, (i + 1) * w - 2, px(26), fill=pal[k], outline=pal["trim_dim"])
+
+    def _set_size(self, pct):
+        self.settings["ui_size"] = pct
+        self._save_settings()
+        set_ui_size(self.root, pct)
+        self._rebuild_ui()
+        self._fit_window()
+        self._flash(f"Size: {pct}%")
+
+    def _set_theme(self, name):
+        if name not in self.themes:
+            return
+        self.settings["theme"] = name
+        self._save_settings()
+        apply_palette(self.themes[name])
+        self._rebuild_ui()
+        self._flash(f"Theme: {name}")
+
+    def _rebuild_ui(self):
+        """Redraw this window and any open panels in the current colours."""
+        tab = self.nb.index(self.nb.select()) if hasattr(self, "nb") else 0
+        for w in list(self.root.winfo_children()):
+            if not isinstance(w, tk.Toplevel):
+                w.destroy()
+        self._ui()
+        try:
+            self.nb.select(tab)
+        except tk.TclError:
+            pass
+        self._refresh_build_view()
+        for pnl in (self.dashboard, self.goals):
+            if pnl.visible:
+                pnl.toggle(self.build); pnl.toggle(self.build)
+        self.overlay.hide()
+        self.quickmenu.hide()
+        if not self._frameless():
+            dark_title_bar(self.root)        # Windows 11 title bar in the new theme's colours
+
+    def _set_main_alpha(self, save=True):
+        """See-through main window, so you can keep it open over the game. Never below 60%, to stay readable."""
+        try:
+            a = max(0.6, min(1.0, float(self.main_alpha_var.get() if save else self.settings.get("main_alpha", 1.0))))
+            self.root.attributes("-alpha", a)
+        except (tk.TclError, ValueError, AttributeError):
+            return
+        if save:
+            self.settings["main_alpha"] = round(a, 2)
+            self._save_settings()
+
+    def _frame_mode_changed(self):
+        self._rebuild_ui()
+        self._apply_frame_mode()
+        self._fit_window()
+
+    def _fit_window(self, follow_tab=False):
+        """Size the window to the tab you're on (Settings is taller than Home), within the screen. Once you
+        resize the window yourself, it stays the size you chose."""
+        try:
+            self.root.update_idletasks()
+            if follow_tab and getattr(self, "_user_sized", False):
+                return
+            cw, ch = self.shell.chrome()
+            inner = self.shell.inner
+            tabs = [self.nb.nametowidget(t) for t in self.nb.tabs()]
+            tallest = max(t.winfo_reqheight() for t in tabs)
+            here = self.nb.nametowidget(self.nb.select()).winfo_reqheight()
+            home = tabs[0].winfo_reqheight()
+            ih = inner.winfo_reqheight() - tallest + max(here, home)    # text tabs get at least Home's height
+            iw = inner.winfo_reqwidth()
+            sw, shh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            W = self.root.winfo_width() if follow_tab else min(max(px(900), iw + cw), int(sw * 0.95))
+            H = min(ih + ch, int(shh * 0.9))
+            if follow_tab:
+                self.root.geometry(f"{W}x{H}")
+            else:
+                self.root.geometry(f"{W}x{H}")
+                self.root.minsize(min(W, px(820)), min(H, px(500)))
+            self._fit_size = (W, H)
+            if not getattr(self, "_watch_resize", False):
+                self._watch_resize = True
+
+                def resized(e):
+                    if e.widget is self.root and getattr(self, "_fit_size", None):
+                        fw, fh = self._fit_size
+                        if abs(e.width - fw) > 4 or abs(e.height - fh) > 4:
+                            self._user_sized = True          # you dragged the edge: leave your size alone
+                self.root.after(500, lambda: self.root.bind("<Configure>", resized, add="+"))
+        except tk.TclError:
+            pass
+
+    def _reload_themes(self):
+        self.themes = th.all_themes(APP_DIR)
+        self.theme_cb.configure(values=list(self.themes))
+        cur = self.settings.get("theme", th.DEFAULT)
+        if cur in self.themes:
+            self._set_theme(cur)          # picks up edits to the file you're using
+        self._flash(f"{len(self.themes)} themes available")
+
+    def _make_theme(self):
+        base = self.theme_var.get()
+        path = th.write_template(APP_DIR, base, self.themes.get(base, th.THEMES[th.DEFAULT]))
+        messagebox.showinfo("Exile Advisor", f"Saved an editable copy of '{base}':\n{path}\n\n"
+                            "Open it in Notepad and change any colour (#rrggbb). The file says what each one "
+                            "colours. Save it, then click 'Reload themes' and pick it from the list.\n\n"
+                            "To share a theme, send someone that .json file: they use 'Load a theme file…'.")
+        open_folder(th.theme_dir(APP_DIR))
+        self._reload_themes()
+
+    def _load_theme_file(self):
+        path = filedialog.askopenfilename(title="Pick an Exile Advisor theme", filetypes=[("Theme", "*.json")])
+        if not path:
+            return
+        import shutil
+        os.makedirs(th.theme_dir(APP_DIR), exist_ok=True)
+        dst = os.path.join(th.theme_dir(APP_DIR), os.path.basename(path))
+        try:
+            shutil.copyfile(path, dst)
+        except OSError as e:
+            messagebox.showerror("Exile Advisor", f"Couldn't copy the theme:\n{e}")
+            return
+        before = set(self.themes)
+        self._reload_themes()
+        new = [n for n in self.themes if n not in before]
+        if new:
+            self._set_theme(new[0])
+        else:
+            messagebox.showwarning("Exile Advisor", "That file didn't contain a usable theme "
+                                   "(it needs colours like \"accent\": \"#ff8800\").")
+
+    def _open_welcome(self):
+        if self.welcome is not None:
+            self.welcome.win.lift()
+            return
+        self.welcome = Welcome(self)
+
+    # ---------------- self-check
+    def _open_selfcheck(self):
+        if self.selfcheck is not None:
+            self.selfcheck.win.lift()
+            return
+        self.selfcheck = SelfCheck(self)
+
+    def _reset_all(self):
+        if not messagebox.askyesno("Exile Advisor", "Forget your saved gear, overlay positions and settings?\n"
+                                   "(Your loot filter files stay.) Exile Advisor will close; start it again after."):
+            return
+        for fpath in (BUILD_PATH, SETTINGS_PATH):
+            try:
+                os.remove(fpath)
+            except OSError:
+                pass
+        self.root.destroy()
+
+    def _home_move(self):
+        self.move_var.set(not self.move_var.get())
+        self._toggle_move()
+
+    def _toggle_move(self):
+        self.settings["move_mode"] = self.move_var.get()
+        if self.move_var.get():
+            # open both so you can place them
+            for pnl in (self.dashboard, self.goals):
+                if pnl.visible:
+                    pnl.toggle(self.build)
+                pnl.toggle(self.build)
+            self._flash("Drag the overlays by their frame or title bar. Click 'Done moving' when they're where you want.")
+            if hasattr(self, "move_btn"):
+                self.move_btn.configure(text="✔ Done moving")
+        else:
+            for pnl in (self.dashboard, self.goals):
+                if pnl.visible:   # reopen with click-through back on
+                    pnl.toggle(self.build); pnl.toggle(self.build)
+            self._save_settings()
+            self._flash("Overlay positions saved")
+            if hasattr(self, "move_btn"):
+                self.move_btn.configure(text="Move overlays")
+
+    def _save_panel_opts(self):
+        a = round(self.alpha_var.get(), 2)
+        ct_changed = self.settings.get("panel_clickthrough", False) != self.ct_var.get()
+        self.settings["overlay_alpha"] = a
+        self.settings["panel_clickthrough"] = self.ct_var.get()
+        self._save_settings()
+        # opacity applies live to whatever is open
+        for pnl in (self.dashboard, self.goals):
+            if pnl.visible:
+                try:
+                    pnl.ow.w.attributes("-alpha", overlay_alpha(self.settings))
+                except tk.TclError:
+                    pass
+        if ct_changed:   # click-through needs the window recreated
+            for pnl in (self.dashboard, self.goals):
+                if pnl.visible:
+                    pnl.toggle(self.build); pnl.toggle(self.build)
+
+    def _set_hotkey(self):
+        for key, default, _l, _a in EXTRA_HOTKEYS:
+            self.settings[key] = self.extra_hk_vars[key].get().strip().lower() or (default if key == "app_hotkey" else "")
+        self.settings["goals_hotkey"] = self.goals_hk_var.get().strip().lower()
+        self.settings["panel_hotkey"] = self.panel_hk_var.get().strip().lower() or "ctrl+shift+space"
+        self.settings["hotkey"] = self.hotkey_var.get().strip().lower() or "ctrl+c"
+        self._save_settings()
+        self._arm_hotkey()
+
+    # ---- hotkey: one manual press -> one clipboard read. Nothing else.
+    def _arm_hotkey(self):
+        if keyboard is None:
+            self._flash("Hotkey library missing - run 'Run Exile Advisor.bat' once to install it.")
+            return
+        for h in [self.hotkey_handle, self.panel_handle, self.goals_handle, self.equip_handle] + self.extra_handles:
+            if h is not None:
+                try:
+                    keyboard.remove_hotkey(h)
+                except (KeyError, ValueError):
+                    pass
+        self.hotkey_handle = self.panel_handle = self.goals_handle = self.equip_handle = None
+        self.extra_handles = []
+        for key, default, _label, act in EXTRA_HOTKEYS:
+            hk = self.settings.get(key, default)
+            if not hk:
+                continue
+            try:
+                self.extra_handles.append(keyboard.add_hotkey(hk, lambda a=act: self.presses.put(a), suppress=False))
+            except ValueError as e:
+                self._flash(f"Bad hotkey '{hk}': {e}")
+        ehk = self.settings.get("equip_hotkey", "ctrl+alt+c")
+        try:
+            # The game's own advanced-copy key: the game copies the item, I read it once and save it as worn.
+            self.equip_handle = keyboard.add_hotkey(ehk, self._on_equip_press, suppress=False)
+        except ValueError as e:
+            self._flash(f"Bad 'wearing this' hotkey '{ehk}': {e}")
+        ghk = self.settings.get("goals_hotkey", "")
+        try:
+            if ghk:
+                self.goals_handle = keyboard.add_hotkey(ghk, lambda: self.presses.put("goals"), suppress=False)
+        except ValueError as e:
+            self._flash(f"Bad goals hotkey '{ghk}': {e}")
+        phk = self.settings.get("panel_hotkey", "ctrl+shift+space")
+        try:
+            # Opening our own window never touches the game, and it doesn't read the clipboard.
+            self.panel_handle = keyboard.add_hotkey(phk, lambda: self.presses.put("panel"), suppress=False)
+        except ValueError as e:
+            self._flash(f"Bad panel hotkey '{phk}': {e}")
+        if self.watch_var.get():
+            hk = self.settings.get("hotkey", "ctrl+c")
+            try:
+                # suppress=False: the game still receives the key exactly as you pressed it.
+                self.hotkey_handle = keyboard.add_hotkey(hk, self._on_press, suppress=False)
+                self._flash(f"Overlay armed: hover an item and press {hk}")
+            except ValueError as e:
+                self._flash(f"Bad hotkey '{hk}': {e}")
+
+    def _on_equip_press(self):
+        now = time.monotonic()
+        if now - self.last_press < 0.4:
+            return
+        self.last_press = now
+        self.presses.put(("equip", clip_seq()))
+
+    def _on_press(self):
+        # Runs on the keyboard-hook thread: only record the press, the Tk thread does the rest.
+        try:
+            if keyboard.is_pressed("alt"):      # Ctrl+Alt+C is the "I'm wearing this" key, not a check
+                return
+        except Exception:
+            pass
+        now = time.monotonic()
+        if now - self.last_press < 0.4:   # ignore key-repeat from holding the keys down
+            return
+        self.last_press = now
+        self.presses.put(("item", clip_seq()))
+
+    def _drain(self):
+        try:
+            while True:
+                kind = self.presses.get_nowait()
+                if self.selfcheck is not None:
+                    name = kind if isinstance(kind, str) else kind[0]
+                    self.selfcheck.pressed(name)
+                    if name not in ("item", "equip"):
+                        continue          # during Self-check other hotkeys are only ticked off, not run
+                    if name == "equip":
+                        continue          # don't change your gear while testing
+                if kind in ("panel", "goals") and not self._game_or_me_active():
+                    continue
+                if kind == "panel":
+                    self.dashboard.toggle(self.build)
+                elif kind == "goals":
+                    self.goals.toggle(self.build)
+                elif isinstance(kind, str):
+                    self._extra_action(kind)
+                else:
+                    self._wait_for_copy(kind[1], time.monotonic(), kind[0])
+        except queue.Empty:
+            pass
+        self.root.after(30, self._drain)
+
+    @staticmethod
+    def _game_or_me_active():
+        """Only react to Exile Advisor hotkeys while PoE2 or Exile Advisor is the active window, so
+        shortcuts like Ctrl+Shift+Z (redo) keep working normally in other programs."""
+        t = foreground_title().lower()
+        return not t or "path of exile" in t or "exile advisor" in t
+
+    def _main_in_front(self):
+        if sys.platform != "win32":
+            return self.root.focus_displayof() is not None
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            mine = u.GetAncestor(self.root.winfo_id(), 2)        # GA_ROOT: the top-level window
+            return u.GetForegroundWindow() == mine
+        except Exception:
+            return True
+
+    def _frameless(self):
+        if os.environ.get("EA_FRAMELESS") == "1":          # lets the look be tested off Windows
+            return True
+        return sys.platform == "win32" and self.settings.get("frameless", True)
+
+    def _hwnd(self):
+        import ctypes
+        return ctypes.windll.user32.GetParent(self.root.winfo_id())
+
+    def _apply_frame_mode(self):
+        """Frame art as the window's border (no Windows title bar), or the classic Windows border."""
+        want = self._frameless()
+        try:
+            if bool(self.root.overrideredirect()) == want:
+                return
+            mapped = self.root.winfo_ismapped()
+            if mapped:
+                self.root.withdraw()
+            self.root.overrideredirect(want)
+            try:
+                self.root.attributes("-transparentcolor", KEY if want else "")
+            except tk.TclError:
+                pass
+            self.root.configure(bg=KEY if want else BG)
+            if mapped:
+                self.root.deiconify()
+            if want:
+                self.root.after(50, self._keep_on_taskbar)
+            else:
+                self.root.after(50, lambda: dark_title_bar(self.root))
+        except tk.TclError:
+            pass
+
+    def _keep_on_taskbar(self):
+        """A window without a Windows border drops off the taskbar and Alt+Tab; this puts it back."""
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            hwnd = self._hwnd()
+            st = u.GetWindowLongW(hwnd, -20)                         # GWL_EXSTYLE
+            st = (st & ~0x00000080) | 0x00040000                     # drop TOOLWINDOW, add APPWINDOW
+            u.SetWindowLongW(hwnd, -20, st)
+            if self.root.state() != "withdrawn":
+                self.root.withdraw()
+                self.root.after(10, self.root.deiconify)
+        except Exception:
+            pass
+
+    def _minimize(self):
+        if sys.platform == "win32" and self._frameless():
+            try:
+                import ctypes
+                ctypes.windll.user32.ShowWindow(self._hwnd(), 6)    # SW_MINIMIZE: down to the taskbar
+                return
+            except Exception:
+                pass
+        try:
+            self.root.iconify()
+        except tk.TclError:
+            self.hide_main()
+
+    def show_main(self):
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                if ctypes.windll.user32.IsIconic(self._hwnd()):
+                    ctypes.windll.user32.ShowWindow(self._hwnd(), 9)    # SW_RESTORE
+            except Exception:
+                pass
+        self.root.deiconify()
+        self.root.lift()
+        self.root.attributes("-topmost", True)
+        self.root.after(150, lambda: self.root.attributes("-topmost", False))
+        self.root.focus_force()
+
+    def hide_main(self):
+        """Hide the window; the tool keeps running (hotkeys, overlays, log)."""
+        self.root.withdraw()                    # Windows hands focus back to the window behind (the game)
+
+    def _on_close_button(self):
+        """The window's ✕ hides it instead of quitting, unless you turned that off in Settings."""
+        if not self.settings.get("x_hides", True):
+            self.quit_app()
+            return
+        self.hide_main()
+        if not self.settings.get("x_hides_told"):
+            self.settings["x_hides_told"] = True
+            self._save_settings()
+            self.card.show("Still running", [
+                ("Exile Advisor is still running in the background.", GOLD, True),
+                ("Bring the window back: Ctrl+Shift+E → Exile Advisor window, or start Exile Advisor again.", TEXT),
+                ("Close it completely: Ctrl+Shift+E → Exit Exile Advisor.", TEXT),
+                ("Settings can make ✕ close it instead.", DIM)], secs=14)
+
+    def _listen_for_second_copy(self):
+        """Starting Exile Advisor again while it's running (say, from the desktop shortcut) shows this window
+        instead of a second copy. Only listens on this PC (127.0.0.1)."""
+        lock = getattr(self.root, "_instance_lock", None)
+        if lock is None:
+            return
+        q = queue.Queue()
+
+        def accept():
+            while True:
+                try:
+                    conn, _ = lock.accept()
+                    with conn:
+                        if conn.recv(16).startswith(b"show"):
+                            q.put("show")
+                except OSError:
+                    return                      # lock closed: the tool is quitting or restarting
+        threading.Thread(target=accept, daemon=True).start()
+
+        def poll():
+            try:
+                while True:
+                    q.get_nowait()
+                    self.show_main()
+            except queue.Empty:
+                pass
+            try:
+                self.root.after(500, poll)
+            except tk.TclError:
+                pass
+        poll()
+
+    def _extra_action(self, act):
+        if act not in ("app", "window") and not self._game_or_me_active():
+            return
+        if act == "menu":
+            self.quickmenu.toggle()
+        elif act in ("app", "window"):
+            # Hide it only if it's already the window in front; otherwise (hidden, minimised, or just
+            # behind the game) bring it to the front. One click always does what you expect.
+            if (self.root.state() in ("withdrawn", "iconic") or not self.root.winfo_viewable()
+                    or not self._main_in_front()):
+                self.show_main()
+            else:
+                self.hide_main()
+        elif act == "hideall":
+            any_open = self.dashboard.visible or self.goals.visible or self.overlay.win is not None
+            if any_open:
+                self._overlays_were = (self.dashboard.visible, self.goals.visible)
+                if self.dashboard.visible:
+                    self.dashboard.toggle(self.build)
+                if self.goals.visible:
+                    self.goals.toggle(self.build)
+                self.overlay.hide()
+            else:                               # press again: bring back what was open
+                d, g_ = getattr(self, "_overlays_were", (False, False))
+                if d:
+                    self.dashboard.toggle(self.build)
+                if g_:
+                    self.goals.toggle(self.build)
+        elif act == "undo":
+            self._undo_gear()
+            if self.build and self.undo_stack is not None:
+                v = eng.Verdict("INFO", "Undid your last gear change", None, [], [], [self.status.get() or "Done"])
+                self.overlay.show(eng.Item(name="Exile Advisor", base="Exile Advisor"), v)
+        elif act == "search":
+            name, text = self.current_search()
+            if text:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(text)
+                v = eng.Verdict("INFO", f"Vendor search copied: {name}", None, [], [],
+                                ["Click the vendor's search box and press Ctrl+V: matching items light up.",
+                                 text, "Other searches: Ctrl+Shift+E → Vendor search"])
+                self.overlay.show(eng.Item(name="Exile Advisor", base="Exile Advisor"), v)
+        elif act == "move":
+            self._home_move()
+            on = self.move_var.get()
+            hk = (self.settings.get("move_hotkey") or "").title()
+            again = f"Press {hk} again" if hk else "Open the menu (Ctrl+Shift+E) → Done moving"
+            v = eng.Verdict("INFO", "Move mode ON" if on else "Overlay positions saved", None, [], [],
+                            [f"Drag the overlays by their frame. {again} when they're placed."] if on
+                            else ["Overlays let clicks through to the game again."])
+            self.overlay.show(eng.Item(name="Exile Advisor", base="Exile Advisor"), v)
+        elif act == "filter":
+            self._one_click_filter(quiet=True)
+            v = eng.Verdict("INFO", "Loot filter updated", None, [], [],
+                            ["Re-pick 'ExileAdvisor' in Options → Game → Item Filter to load it."])
+            self.overlay.show(eng.Item(name="Exile Advisor", base="Exile Advisor"), v)
+
+    def _wait_for_copy(self, seq0, t0, mode="item"):
+        """After your key press, wait until the game has actually put the new item on the clipboard
+        (watching only Windows' change counter), then read it once. Never re-reads old text."""
+        seq = clip_seq()
+        if seq is None:                     # not Windows: fall back to a fixed short wait
+            self.root.after(CLIP_DELAY_MS, lambda: self._read_once(mode))
+            return
+        if seq != seq0:
+            self._read_once(mode)
+            return
+        if time.monotonic() - t0 > 1.2:
+            self._nothing_copied()
+            return
+        self.root.after(25, lambda: self._wait_for_copy(seq0, t0, mode))
+
+    def _nothing_copied(self):
+        title = foreground_title()
+        if title and "path of exile" not in title.lower():
+            msg = (f"Ctrl+C went to '{title[:40]}', not the game. Click the game window once, "
+                   "then hover the item and press Ctrl+C again.")
+        else:
+            msg = "Nothing new was copied. Hover right over an item, then press Ctrl+C."
+        self._flash(msg)
+        if title and "path of exile" not in title.lower():
+            v = eng.Verdict("INFO", "Click the game first", None, [], [], [msg])
+            self.overlay.show(eng.Item(name="Exile Advisor", base="Exile Advisor"), v)
+
+    def _read_once(self, mode="item"):
+        clip = self._read_clip()          # the single read for this key press
+        if clip.startswith("Item Class:"):
+            try:
+                if mode == "equip":
+                    self._handle_equip(clip)
+                else:
+                    self._handle(clip)
+            except Exception as e:
+                import traceback
+                log_error("item", traceback.format_exc() + "\n--- item text ---\n" + clip[:3000])
+                self._flash(f"Couldn't read that item ({e}). It's been logged: Settings → Report a problem.")
+
+    def _load_build(self):
+        code = self.code_txt.get("1.0", "end").strip()
+        if not code:
+            messagebox.showinfo("Exile Advisor", "Paste a PoB code or link first.")
+            return
+        try:
+            self.build = eng.load_build_from_pob(code, self.preset.get())
+        except Exception as e:
+            messagebox.showerror("Exile Advisor", f"Couldn't read that PoB code:\n{e}")
+            return
+        eng.save_build(self.build, BUILD_PATH)
+        self._refresh_build_view()
+        self._flash(f"Loaded {self.build.name} - {len(self.build.slots)} slots")
+
+    def _refresh_build_view(self):
+        self.slots_list.delete(0, "end")
+        self.weights_txt.delete("1.0", "end")
+        if not self.build:
+            self.slots_list.insert("end", "(nothing yet - Ctrl+C the items you're wearing in game)")
+            self._refresh_basics()
+            self._refresh_home()
+            return
+        order = guide.GEAR_SLOTS + ["Flask 1", "Flask 2", "Charm 1", "Charm 2", "Charm 3"]
+        for s in order:
+            it = self.build.slots.get(s)
+            if it is None:
+                if s in guide.GEAR_SLOTS:
+                    self.slots_list.insert("end", f"   {s:<12} (empty: Ctrl+C the item you wear here)")
+                continue
+            mark = "✓" if it.raw else "⟳"
+            if s.startswith(("Flask", "Charm")):
+                shown = ""
+            else:
+                shown = f"score {eng.score_item(it, self.build.weights):.2f}"
+            self.slots_list.insert("end", f" {mark} {s:<12} {it.display[:46]:<46} {shown}")
+        lines = [f"{k:<18} {v:<5}  # {eng.STATS[k]['label']}" for k, v in
+                 sorted(self.build.weights.items(), key=lambda kv: -kv[1]) if k in eng.STATS]
+        self.weights_txt.insert("1.0", "\n".join(lines))
+        self.vendor_var.set(self.current_search()[1])
+        self._refresh_basics()
+        self._refresh_home()
+
+    # ---- own gear capture
+    def _ensure_build(self):
+        if self.build is None:
+            self.build = eng.Build(name="My character", level=1)
+        return self.build
+
+    def _toggle_capture(self):
+        on = not self.capture_var.get()
+        self.capture_var.set(on)
+        self.capture_btn.configure(text="■ Stop capturing" if on else "▶ Start capturing gear")
+        self._flash("CAPTURE MODE: hover each equipped item in game and press Ctrl+C" if on
+                    else "Capture finished")
+
+    def _capture(self, item, auto_setup=False):
+        b = self._ensure_build()
+        if not item.identified:
+            self._flash("That item is unidentified - can't save it as gear")
+            return
+        slots = eng.CLASS_TO_SLOTS.get(item.item_class, [])
+        before = {s: b.slots.get(s) for s in slots}
+        slot = eng.capture_slot(b, item)
+        if slot is None:
+            self._flash(f"{item.item_class}: not a gear slot")
+            return
+        self.undo_stack.append((slot, before.get(slot)))
+        if auto_setup:
+            self.setup_until = max(self.setup_until, time.monotonic() + 10 * 60)
+        self._recalc_and_save()
+        n = self._gear_count()
+        note = (f"{n} of 10 gear slots saved. Keep going with what you're wearing."
+                if n < 10 else "All gear saved. You're set: Ctrl+C anything to compare.")
+        v = eng.Verdict("INFO", f"Saved as your {slot}", None, [], [], [note])
+        self.overlay.show(item, v)
+
+    def _auto_filter(self):
+        if self.settings.get("filter_made"):
+            try:
+                self._one_click_filter(quiet=True)
+            except Exception:
+                pass
+
+    def _handle_equip(self, text):
+        """Ctrl+Alt+C: 'I'm wearing this item now.'"""
+        item = eng.parse_game_item(text)
+        if item is None:
+            return
+        self._note_unknown(item)
+        self._ensure_build()
+        self._update_from_log()
+        if not item.identified:
+            self._flash("That item is unidentified: identify it first")
+            return
+        if not eng.CLASS_TO_SLOTS.get(item.item_class):
+            self._flash(f"{item.item_class}: not something you wear")
+            return
+        if self._already_worn(item):
+            slot = self._refresh_if_worn(item) or next(
+                s_ for s_, it in self.build.slots.items() if it.name == item.name and it.base == item.base)
+            v = eng.Verdict("INFO", f"Already saved as your {slot}", None, [], [], ["Up to date."])
+            self.overlay.show(item, v)
+            return
+        if self._slot_empty_for(item):
+            self._capture(item)
+            return
+        self._equip(item, note="Saved with Ctrl+Alt+C. Wrong slot or item? Undo it on the My gear tab.")
+
+    def _equip(self, item, note=None):
+        b = self.build
+        slot = eng.weakest_slot(b, item)
+        if not slot:
+            return
+        self.undo_stack.append((slot, b.slots.get(slot)))
+        b.slots[slot] = item
+        self.dashboard.best.pop(slot, None)
+        self._recalc_and_save()
+        self._auto_filter()
+        v = eng.Verdict("INFO", f"Now wearing it: saved as your {slot}", None, [], [],
+                        [note or "Copied the same upgrade twice, so I took that as 'equipped'. "
+                                 "Wrong? Undo it on the My gear tab."])
+        self.overlay.show(item, v)
+
+    def _undo_gear(self):
+        if not self.undo_stack or not self.build:
+            self._flash("Nothing to undo")
+            return
+        slot, prev = self.undo_stack.pop()
+        if prev is None:
+            self.build.slots.pop(slot, None)
+        else:
+            self.build.slots[slot] = prev
+        self._recalc_and_save()
+        self._flash(f"Undone: {slot} restored")
+
+    def _dedupe_slots(self):
+        """Older versions could save the same charm/ring into several slots. Keep the first."""
+        seen = []
+        for s_ in ["Ring 1", "Ring 2", "Charm 1", "Charm 2", "Charm 3", "Flask 1", "Flask 2"]:
+            it = self.build.slots.get(s_)
+            if not it:
+                continue
+            key = (it.item_class, it.name, it.base) if it.item_class == "Charms" else \
+                (it.item_class, it.name, it.base, tuple(it.mod_lines))
+            if key in seen and it.rarity.lower() != "normal":
+                del self.build.slots[s_]
+            elif key in seen and it.item_class == "Charms":
+                del self.build.slots[s_]
+            else:
+                seen.append(key)
+
+    def _gear_count(self):
+        if not self.build:
+            return 0
+        return sum(1 for s in self.build.slots if not s.startswith(("Flask", "Charm")))
+
+    def _setup_active(self):
+        # Any empty gear slot gets filled by the next matching item you copy.
+        return self._gear_count() < 10
+
+    def _slot_empty_for(self, item):
+        slots = eng.CLASS_TO_SLOTS.get(item.item_class, [])
+        return bool(slots) and any(s not in self.build.slots for s in slots)
+
+    def _already_worn(self, item):
+        return self._worn_slot(item) is not None
+
+    def _worn_slot(self, item):
+        """The slot holding this exact item, or None. Same name and base isn't enough on its own (a second
+        copy of a unique rolls differently), so the item's lines must match too, unless the saved copy is from an
+        old version that didn't keep the full text."""
+        for s_, it in self.build.slots.items():
+            if (it.base == item.base and it.name == item.name and it.item_class == item.item_class
+                    and (not it.raw or it.mod_lines == item.mod_lines)):
+                return s_
+        return None
+
+    def _refresh_if_worn(self, item):
+        """Copying an item you're wearing re-reads it, so items saved by older versions get updated."""
+        for s_, it in self.build.slots.items():
+            if (it.base == item.base and it.name == item.name and it.item_class == item.item_class
+                    and (not it.raw or it.stats != item.stats)):
+                self.build.slots[s_] = item
+                self._recalc_and_save()
+                return s_
+        return None
+
+    # ---- game log: level + class (also read when you press the hotkey)
+    def _update_from_log(self):
+        b = self.build
+        path = auto.find_log(self.settings.get("log_path", ""))
+        if path and path != self.settings.get("log_path"):
+            self.settings["log_path"] = path
+            self._save_settings()
+        info = {}
+        if path:
+            try:
+                st_ = os.stat(path)
+                key = (st_.st_size, st_.st_mtime)
+            except OSError:
+                key = None
+            if key and key == self._log_cache[:2]:
+                info = self._log_cache[2]
+            else:
+                prev = self._log_cache[2] if self._log_cache[2] and self._log_cache[2].get("_path") == path else None
+                info = auto.read_character(path, prev)
+                if info:
+                    info["_path"] = path
+                self._log_cache = (key[0] if key else None, key[1] if key else None, info)
+        p = b.profile if b.profile else {"auto": True}
+        if info:
+            if info.get("area") and info["area"] != self.area and not self.settings.get("watch_log", True):
+                self._enter_area(info["area"], quiet=True)     # when the live watcher is on, it handles areas
+            self.char_name = info.get("name") or self.char_name
+            self.session.on_level(info["level"])
+            last = int(self.settings.get("last_level_seen", 0) or 0)
+            if last and info["level"] > last:
+                crossed = [m for m in MILESTONES if last < m <= info["level"]]
+                if crossed:
+                    self.pending_tip = MILESTONES[max(crossed)]
+            if info["level"] != last and int(self.settings.get("level_override", 0) or 0) <= info["level"]:
+                self.settings["last_level_seen"] = info["level"]
+                self._save_settings()
+            b.level = info["level"]
+            p["cls"] = info["cls"]
+            p["level_source"] = "log"
+            b.name = f"{info['name']} · {info['cls']} lvl {info['level']}"
+            self._apply_level_override(b, info)
+        elif p.get("level_source") != "entered":
+            seen = int(self.settings.get("last_level_seen", 0) or 0)
+            if seen:                  # the log was rotated or cleared: use the last level I read from it
+                b.level = seen
+                p["level_source"] = "log"
+            else:
+                b.level = auto.estimated_level(b)
+                p["level_source"] = "estimate"
+            self._apply_level_override(b, {})
+        b.profile = p
+
+    def _apply_level_override(self, b, info):
+        """A level you set by hand (e.g. you levelled on console, which this PC's log never sees) wins until
+        the log shows a higher level from playing here."""
+        ov = int(self.settings.get("level_override", 0) or 0)
+        if not ov:
+            return
+        if info.get("level", 0) >= ov:
+            self.settings.pop("level_override", None)       # caught up: the log is right again
+            self._save_settings()
+            return
+        b.level = ov
+        b.profile = b.profile or {"auto": True}
+        b.profile["level_override"] = True
+        name = info.get("name")
+        b.name = f"{name} · {info.get('cls', '')} lvl {ov}" if name else b.name
+
+    def _set_level(self):
+        cur = self.build.level if self.build else 1
+        lvl = simpledialog.askinteger(
+            "Exile Advisor", "Your character's level (as shown in the game's Character panel).\n\n"
+            "Only needed if you levelled somewhere this PC's log can't see, like on console.\n"
+            "Once you level up here, I go back to reading it from the game.",
+            initialvalue=cur, minvalue=1, maxvalue=100, parent=self.root)
+        if not lvl:
+            return
+        self.settings["level_override"] = lvl
+        self.settings["last_level_seen"] = max(int(self.settings.get("last_level_seen", 0) or 0), lvl)
+        self._save_settings()
+        if self.build:
+            self._log_cache = (None, None, self._log_cache[2])
+            self._update_from_log()
+            if not self.settings.get("weights_locked"):
+                guide.recompute_weights(self.build)
+            eng.save_build(self.build, BUILD_PATH)
+        self._refresh_build_view()
+        self._flash(f"Level set to {lvl}. Your loot filter strictness and gear targets follow it.")
+        if self.settings.get("filter_made"):
+            self._one_click_filter(quiet=True)
+
+    def _pick_log(self):
+        path = filedialog.askopenfilename(title="Find Path of Exile 2's logs\\Client.txt",
+                                          filetypes=[("Client.txt", "Client.txt"), ("Text", "*.txt")])
+        if path:
+            self.settings["log_path"] = path
+            self._save_settings()
+            self._ensure_build()
+            self._log_cache = (None, None, {})
+            self._update_from_log()
+            self._recalc_and_save()
+
+    def _toggle_advanced(self):
+        if self.adv_frame.winfo_ismapped():
+            self.adv_frame.pack_forget()
+        else:
+            self.adv_frame.pack(fill="both", expand=True)
+
+    def _toggle_override(self):
+        if self.override_frame.winfo_ismapped():
+            self.override_frame.pack_forget()
+        else:
+            p = (self.build.profile if self.build else {}) or {}
+            self.p_cls.set(p.get("cls", "")); self.p_style.set(p.get("style", ""))
+            self.p_elem.set(p.get("element", "")); self.p_def.set(p.get("defence_resolved") or p.get("defence", ""))
+            self.override_frame.pack(fill="x", pady=6)
+
+    def _auto_profile(self):
+        b = self._ensure_build()
+        keep = {k: b.profile.get(k) for k in ("level_source", "cls") if (b.profile or {}).get(k)}
+        b.profile = {"auto": True, **keep}
+        self.settings["weights_locked"] = False
+        self._recalc_and_save()
+        self._flash("Back to automatic detection")
+
+    def _base_filter_choices(self):
+        """NeverSink, then every filter already in the game's folder (other than ours and NeverSink's), then
+        'pick a file' and 'none'."""
+        found = []
+        if os.path.isdir(POE2_DIR):
+            for f in sorted(os.listdir(POE2_DIR), key=str.lower):
+                if f.lower().endswith(".filter") and f.lower() != "exileadvisor.filter" \
+                        and not f.startswith("NeverSink's filter"):
+                    found.append("Your filter: " + f[:-7])
+        return ["NeverSink (recommended)"] + found + ["Another filter file…", "None"]
+
+    def _filter_opts_changed(self):
+        base = self.f_base.get()
+        if base == "Another filter file…":
+            self.f_base.set(self.settings.get("f_base", "NeverSink (recommended)"))
+            self._pick_filter()
+            return
+        if base.startswith("Your filter: "):
+            cand = os.path.join(POE2_DIR, base[len("Your filter: "):] + ".filter")
+            if os.path.isfile(cand):        # a file picked from elsewhere keeps its own path
+                self.settings["base_filter"] = cand
+        for k, var in (("f_base", self.f_base), ("f_strict", self.f_strict), ("f_style", self.f_style),
+                       ("f_theme", self.f_theme), ("f_sounds", self.f_sounds), ("f_hide", self.f_hide),
+                       ("use_unid_tier", self.unid_var)):
+            self.settings[k] = var.get()
+        self._save_settings()
+        lvl = self.build.level if self.build else 1
+        chosen = lf.STRICT_LABELS.get(self.f_strict.get()) or lf.auto_strictness(lvl)
+        self.strict_hint.configure(text=f"→ {chosen.split('-', 1)[1].title()}"
+                                        + ("  (picked for your level)" if self.f_strict.get().startswith("Auto") else ""))
+        have = lf.find_neversink(NS_DIR, "1-REGULAR", "Default")
+        self.ns_status.configure(text="NeverSink: downloaded" if have else "NeverSink: not downloaded yet")
+        self._draw_theme_preview()
+
+    def _draw_theme_preview(self):
+        c = self.theme_prev
+        c.delete("all")
+        c.update_idletasks()
+        theme = lf.THEMES.get(self.f_theme.get(), lf.THEMES["Exile Magenta"])
+        samples = ["Chase: your base, top tier", "Your weapon type", "Your armour type", "Crafting base"]
+        x = px(10)
+        for (text, border, bg, beam, icon), label, size in zip(theme, samples, (12, 11, 10, 9)):
+            col = lambda t: "#%02x%02x%02x" % t[:3]  # noqa: E731
+            item = c.create_text(0, 0, text=label, font=(F, size, "bold"), fill=col(text), anchor="w")
+            x0, y0, x1, y1 = c.bbox(item)
+            w = x1 - x0 + px(16)
+            c.delete(item)
+            y = px(32)
+            c.create_rectangle(x, y - px(14), x + w, y + px(14), fill=col(bg), outline=col(border), width=2)
+            c.create_text(x + px(8), y, text=label, font=(F, size, "bold"), fill=col(text), anchor="w")
+            x += w + px(12)
+
+    def _download_neversink(self, announce=False):
+        self.ns_status.configure(text="Downloading NeverSink from GitHub…")
+        self.root.update_idletasks()
+        try:
+            saved = lf.download_neversink(NS_DIR)
+        except Exception as e:
+            self.ns_status.configure(text="Download failed")
+            messagebox.showerror("Exile Advisor", f"Couldn't download NeverSink's filter:\n{e}\n\n"
+                                 "You can get it from filterblade.xyz and pick it with 'Pick my own file…'.")
+            return False
+        self.ns_status.configure(text=f"NeverSink: downloaded ({len(saved)} files)")
+        if announce:
+            messagebox.showinfo("Exile Advisor", f"Got NeverSink's latest filter ({len(saved)} versions).")
+        return True
+
+    def _one_click_filter(self, quiet=False):
+        b = self._ensure_build()
+        if self._gear_count() == 0:
+            if not quiet:
+                messagebox.showinfo("Exile Advisor", "Ctrl+C a few of the items you're wearing first, so I know your build.")
+            return
+        mode = self.settings.get("f_base", "NeverSink (recommended)")
+        folder = POE2_DIR if os.path.isdir(POE2_DIR) else APP_DIR
+        base_path = ""
+        if mode.startswith("NeverSink"):
+            strict = lf.STRICT_LABELS.get(self.settings.get("f_strict", "Auto (by my level)")) or \
+                lf.auto_strictness(b.level or 1)
+            style = self.settings.get("f_style", "Default")
+            base_path = lf.find_neversink(NS_DIR, strict, style)
+            if not base_path and not quiet:
+                if self._download_neversink():
+                    base_path = lf.find_neversink(NS_DIR, strict, style)
+            elif not base_path and quiet and not getattr(self, "_ns_bg", False):
+                # written from a hotkey or a gear change: fetch NeverSink in the background, then redo it
+                self._ns_bg = True
+                self._ns_result = None
+
+                def work():
+                    try:
+                        lf.download_neversink(NS_DIR)
+                        self._ns_result = "updated"
+                    except Exception as e:
+                        self._ns_result = "error:" + str(e)[:80]
+                threading.Thread(target=work, daemon=True).start()
+                self._poll_patch(time.strftime("%Y-%m-%d"))
+        elif mode.startswith("My own") or mode.startswith("Your filter"):
+            base_path = self.settings.get("base_filter", "")
+            if os.path.basename(base_path).lower() == "exileadvisor.filter":
+                base_path = ""
+        base_text = ""
+        if base_path and os.path.isfile(base_path):
+            with open(base_path, encoding="utf-8", errors="replace") as f:
+                base_text = f.read()
+        out = os.path.join(folder, "ExileAdvisor.filter")
+        lf.write_filter(out, b, b.profile, base_text, os.path.basename(base_path) if base_path else "",
+                        theme=self.settings.get("f_theme", "Exile Magenta"),
+                        sounds=self.settings.get("f_sounds", True), hide_offbuild=self.settings.get("f_hide", True),
+                        use_unid_tier=self.settings.get("use_unid_tier", True))
+        self.settings["filter_made"] = True
+        self._save_settings()
+        if not quiet:
+            on_top = f"on top of {os.path.basename(base_path)}" if base_path else "(build rules only)"
+            messagebox.showinfo("Exile Advisor", f"Loot filter written {on_top}.\n\n"
+                                "In game: Options → Game → Item Filter → pick 'ExileAdvisor'.")
+        else:
+            self._flash("Loot filter updated for your new gear (re-pick it in the game's filter menu to load it)")
+
+    def _refresh_home(self):
+        if not hasattr(self, "home_rows"):
+            return
+        OK, BAD, INFO = ("✔", UP), ("⚠", WARN), ("◆", DIM)
+        b = self.build
+        rows = []
+        if not b or not self._gear_count():
+            rows = [(INFO, "Hover each item you're wearing in game and press Ctrl+C. I'll work out your "
+                           "build, level and what to upgrade from that."), (INFO, ""), (INFO, ""), (INFO, "")]
+        else:
+            p = b.profile or {}
+            src = "from your gear" if p.get("auto", True) else "your correction"
+            rows.append((OK, f"{auto.describe(b)}   ({src})"))
+            if self.settings.get("level_override"):
+                rows.append((OK, f"{b.name}   (level you set; the game's log takes over when you level up here)"))
+            elif p.get("level_source") == "log":
+                rows.append((OK, f"{b.name}   (from the game's log)"))
+            else:
+                rows.append((BAD, f"Level about {b.level}, estimated from gear: use Find game log… or Set my level…"))
+            missing = [s_ for s_ in guide.GEAR_SLOTS if s_ not in b.slots]
+            stale = [s_ for s_, it in b.slots.items() if not it.raw and not s_.startswith(("Flask", "Charm"))]
+            n = self._gear_count()
+            if missing:
+                rows.append((BAD, f"Gear: {n} of 10 saved. Ctrl+C your {', '.join(missing)} to add "
+                                  f"{'it' if len(missing) == 1 else 'them'}."))
+            elif stale:
+                rows.append((BAD, f"Gear: 10 of 10. Ctrl+C your {', '.join(stale[:3])}"
+                                  f"{'…' if len(stale) > 3 else ''} once to refresh."))
+            else:
+                rows.append((OK, "Gear: 10 of 10 saved"))
+            res, entered = guide._res_status(b)
+            if res:
+                k, lab, cur = min(res, key=lambda r: r[2])
+                rows.append((BAD if cur < 40 else OK,
+                             f"Weakest resistance: {lab} {cur:g}%   ({'character sheet' if entered else 'from gear'})"))
+            else:
+                rows.append((INFO, ""))
+        for (mk, tv), ((mark, col), text) in zip(self.home_rows, rows):
+            mk.configure(text=mark if text else "", fg=col)
+            tv.set(text)
+        self._refresh_next_up()
+        if hasattr(self, "shell"):
+            sub = f"{b.name}  ·  v{VERSION}" if b and self._gear_count() else f"v{VERSION}"
+            self.shell.set_sub(sub)
+
+    def _refresh_next_up(self):
+        """Home's 'Next up' card: the same fix-first items and top slots as Gear Goals, in short."""
+        card = getattr(self, "next_card", None)
+        if card is None:
+            return
+        for w in card.body.winfo_children():
+            w.destroy()
+        b = self.build
+        wl = px(820)
+        if not b or self._gear_count() < 3:
+            tk.Label(card.body, text="First time? Hover each item you're wearing and press Ctrl+C. Empty slots "
+                                     "fill themselves, and this card fills in with what to fix first.",
+                     bg=BG2, fg=TEXT, font=(F, 10), wraplength=wl, justify="left").pack(anchor="w")
+            return
+        G = guide.slot_goals(b)
+        for a in G["alerts"][:2]:
+            tk.Label(card.body, text="⚠  " + a, bg=BG2, fg=WARN, font=(F, 10, "bold"), wraplength=wl,
+                     justify="left").pack(anchor="w", pady=1)
+        for d in G["slots"][:5]:
+            r = tk.Frame(card.body, bg=BG2); r.pack(fill="x", pady=(3, 0))
+            tk.Label(r, text=("★ " if d["priority"] <= 2 else "◆ ") + d["slot"], bg=BG2,
+                     fg=MAGENTA if d["priority"] <= 2 else GOLD, font=(F, 10, "bold")).pack(side="left")
+            wants = "  ·  ".join(f"{x['label']} {x['aim']:g}+" for x in d["wants"][:3])
+            if wants:
+                tk.Label(r, text="   look for: " + wants, bg=BG2, fg=MOD_BLUE, font=(F, 9)).pack(side="left")
+        tk.Label(card.body, text="Full list: Show gear goals, or Ctrl+Shift+E → Gear goals", bg=BG2, fg=FAINT,
+                 font=(F, 8, "italic")).pack(anchor="w", pady=(4, 0))
+
+    def _recalc_and_save(self):
+        b = self.build
+        self.settings["preset"] = self.preset.get()
+        self._save_settings()
+        if not self.settings.get("weights_locked"):
+            guide.recompute_weights(b)
+        eng.save_build(b, BUILD_PATH)
+        self._refresh_build_view()
+        self.goals.refresh(b)
+
+    def _save_stats(self):
+        b = self._ensure_build()
+        def num(k):
+            t = self.stat_vars[k].get().strip().replace("%", "")
+            try:
+                return float(t) if t else None
+            except ValueError:
+                return None
+        eng.set_manual_stats(b, num("level"),
+                             {k: num(k) for k in ("fire_res", "cold_res", "lightning_res", "chaos_res")},
+                             {k: num(k) for k in ("str", "dex", "int")})
+        if num("level"):
+            b.profile = {**(b.profile or {"auto": True}), "level_source": "entered"}
+        b.name = f"My character lvl {b.level}"
+        self._recalc_and_save()
+        self._flash("Stats saved")
+
+    def _remove_slot(self):
+        if not self.build or not self.slots_list.curselection():
+            return
+        line = self.slots_list.get(self.slots_list.curselection()[0])[3:]
+        for s in list(self.build.slots):
+            if line.startswith(s.ljust(12)):
+                self.undo_stack.append((s, self.build.slots[s]))
+                del self.build.slots[s]
+                break
+        self._recalc_and_save()
+
+    def _clear_gear(self):
+        if self.build and messagebox.askyesno("Exile Advisor", "Remove all captured gear?"):
+            self.build.slots.clear()
+            self._recalc_and_save()
+
+    def _auto_weights(self):
+        self.settings["weights_locked"] = False
+        if self.build:
+            self._recalc_and_save()
+        self._flash("Weights recalculated from your gear")
+
+    # ---- profile (Start here tab)
+    def _save_profile(self):
+        if not self.p_cls.get() or not self.p_style.get():
+            messagebox.showinfo("Exile Advisor", "Pick at least a class and how you deal damage.")
+            return
+        b = self._ensure_build()
+        old = b.profile or {}
+        b.profile = {"cls": self.p_cls.get(), "style": self.p_style.get(),
+                     "element": self.p_elem.get() or "Mixed / not sure",
+                     "defence": self.p_def.get() or "Auto (from my gear)", "auto": False,
+                     "level_source": old.get("level_source", "estimate")}
+        b.char_class = b.profile["cls"]
+        self.settings["weights_locked"] = False
+        self._recalc_and_save()
+        self._flash("Profile saved - stat priorities, goals and build basics updated")
+
+    def _refresh_basics(self):
+        t = self.basics_txt
+        t.configure(state="normal")
+        t.delete("1.0", "end")
+        if not self.build or not self.build.profile:
+            t.insert("end", "Fill in the ★ Start here tab and click Save profile.\n", "b")
+        else:
+            t.insert("end", "Your build\n", "title")
+            for head, tips in guide.build_basics(self.build.profile, self.build):
+                t.insert("end", head + "\n", "h")
+                for tip in tips:
+                    t.insert("end", "◆  " + tip + "\n", "b")
+        t.insert("end", "\nBasic strategy\n", "title")
+        for head, tips in guide.STRATEGY:
+            t.insert("end", head + "\n", "h")
+            for tip in tips:
+                t.insert("end", "◆  " + tip + "\n", "b")
+        t.insert("end", "\nClasses at a glance\n", "title")
+        t.insert("end", "Any class can use any weapon; these are each class's natural fit. Updated after 1.0 launches.\n",
+                 "dim")
+        my_cls = (self.build.profile or {}).get("cls", "") if self.build else ""
+        for name, attrs, weapon, play, want in guide.class_overviews(my_cls):
+            t.insert("end", name + "\n", "h")
+            t.insert("end", f"{weapon}  ·  {attrs}\n", "dim")
+            t.insert("end", "◆  " + play + "\n", "b")
+            t.insert("end", "◆  Look for: " + want + "\n", "b")
+        t.insert("end", "\nBosses\n", "title")
+        if self.boss_cards:
+            t.insert("end", "A card like this pops up when you enter the boss's area (Settings can turn it off).\n", "dim")
+            for c in sorted(self.boss_cards, key=lambda c: (c.get("act") or 99, c["area"])):
+                t.insert("end", c["name"] + "\n", "h")
+                t.insert("end", (f"Act {c['act']}  ·  " if c.get("act") else "") + c["area"] + "\n", "dim")
+                for w_ in c["watch"]:
+                    t.insert("end", "◆  " + w_ + "\n", "b")
+                if c["bring"]:
+                    t.insert("end", "◆  Bring: " + ", ".join(c["bring"]) + "\n", "b")
+        else:
+            t.insert("end", "Boss cards arrive with the 1.0 update (Dec 11), once the reworked campaign is out. "
+                            "When you walk into a boss's area, a short card shows what to watch for and what to "
+                            "bring.\n", "dim")
+        t.insert("end", "\nLevel reminders\n", "title")
+        t.insert("end", "These pop up once as you reach each level.\n", "dim")
+        for lvl in sorted(MILESTONES):
+            t.insert("end", "◆  " + MILESTONES[lvl].lstrip("★ ") + "\n", "b")
+        t.configure(state="disabled")
+
+    def _save_weights(self):
+        if not self.build:
+            return
+        w = {}
+        for line in self.weights_txt.get("1.0", "end").splitlines():
+            parts = line.split("#")[0].split()
+            if len(parts) >= 2 and parts[0] in eng.STATS:
+                try:
+                    w[parts[0]] = float(parts[1])
+                except ValueError:
+                    pass
+        self.build.weights = w
+        self.settings["weights_locked"] = True   # keep your edits; "Auto weights" undoes this
+        self._save_settings()
+        eng.save_build(self.build, BUILD_PATH)
+        self._refresh_build_view()
+        self._flash("Weights saved")
+
+    def _pick_filter(self):
+        p = filedialog.askopenfilename(initialdir=POE2_DIR if os.path.isdir(POE2_DIR) else None,
+                                       filetypes=[("PoE filter", "*.filter"), ("All", "*.*")])
+        if p:
+            self.base_filter.set(p)
+            self.settings["base_filter"] = p
+            self.f_base.set("Your filter: " + os.path.splitext(os.path.basename(p))[0])
+            self._filter_opts_changed()
+
+    def _copy_vendor(self):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.vendor_var.get())
+        self._flash("Copied search string")
+
+    def _read_clip(self):
+        try:
+            return self.root.clipboard_get()
+        except tk.TclError:
+            return ""
+
+    def _handle(self, text, force=False):
+        item = eng.parse_game_item(text)
+        if item is not None:
+            self._note_unknown(item)
+        if item is None:
+            if force:
+                messagebox.showinfo("Exile Advisor", "Clipboard doesn't hold a PoE2 item.\n"
+                                                     "Hover an item in game and press Ctrl+C.")
+            return
+        self._ensure_build()
+        self._update_from_log()          # one read of the game log per key press
+        if self.capture_var.get():
+            self._capture(item)
+            return
+        # Something you already wear? Re-read it (fixes items saved by older versions), never duplicate it.
+        worn = item.identified and self._already_worn(item)
+        if worn:
+            refreshed = self._refresh_if_worn(item)
+            if refreshed:
+                self._flash(f"Updated your saved {refreshed} with the full item details")
+            self._show_worn(item)             # comparing it with itself would only say "SIDEGRADE"
+            return
+        # An empty slot means "this is what I'm wearing"
+        elif item.identified and self._slot_empty_for(item) and (
+                self._setup_active() or item.item_class in ("Life Flasks", "Mana Flasks", "Charms")):
+            self._capture(item, auto_setup=True)
+            return
+        # Same UPGRADE item copied twice within 3 minutes = you equipped it
+        now = time.monotonic()
+        prev, self.last_copy = self.last_copy, (text, now, False)
+        if (self.settings.get("copy_twice_equip", False)                 # off by default: re-checking an item
+                and prev and prev[0] == text and prev[2] and now - prev[1] < 180 and item.identified
+                and eng.CLASS_TO_SLOTS.get(item.item_class) and not self._already_worn(item)):
+            self._equip(item)
+            return
+        v = guide.evaluate(item, self.build)
+        if v.label.startswith("UPGRADE"):
+            self.last_copy = (text, time.monotonic(), True)    # only upgrades can be "equipped" by copying twice
+            again = " (or Ctrl+C it again)" if self.settings.get("copy_twice_equip", False) else ""
+            v.warnings.append(f"Put it on? Then press Ctrl+Alt+C on it{again} and I'll save it as your gear.")
+        now = time.monotonic()
+        if not self.settings.get("log_path") and now - self.last_check > 20 * 60:
+            self.dashboard.best.clear()          # no log: treat a long gap as a new area
+        self.last_check = now
+        if v.label.startswith("UPGRADE") and v.pct:
+            slot = eng.weakest_slot(self.build, item)
+            prev = self.dashboard.best.get(slot)
+            if slot and (not prev or v.pct > prev[0]):
+                self.dashboard.best[slot] = (v.pct, item.display, rarity_color(item))
+                v.warnings.insert(0, f"Best {slot} you've found in this area so far")
+        if self.pending_tip:
+            v.warnings.insert(0, self.pending_tip)
+            self.pending_tip = None
+        self.dashboard.record(item, v, self.build)
+        self.session.on_check(v.label, v.pct, item.display)
+        if not self.dashboard.visible:   # panel open = it updates there, no extra popup
+            self.overlay.show(item, v)
+
+    def _show_worn(self, item):
+        """Ctrl+C on something you're wearing: say so, and say how that slot is doing."""
+        slot = self._worn_slot(item) or "that slot"
+        lines, summary = [], "This is what you have on."
+        try:
+            G = guide.slot_goals(self.build)
+            d = next((x for x in G["slots"] if x["slot"] == slot), None)
+        except Exception:
+            G, d = None, None
+        if d:
+            n = len(G["slots"])
+            if d["priority"] <= 2:
+                summary = f"Your {slot} is one of your weakest slots (#{d['priority']} of {n} on Gear Goals): " \
+                          "a good place to upgrade next."
+            elif d["priority"] >= n - 2:
+                summary = f"Your {slot} is one of your strongest slots (#{d['priority']} of {n} on Gear Goals)."
+            else:
+                summary = f"Your {slot} is #{d['priority']} of {n} on Gear Goals (#1 needs an upgrade most)."
+            for x in d["wants"][:3]:
+                lines.append(f"{x['label']} {x['aim']:g}+" + (f" (have {x['have']:g})" if x["have"] else ""))
+        v = eng.Verdict("WORN", f"You're wearing this ({slot})", None, [], [], [])
+        v.summary = summary
+        v.tag, v.tag_reason = "WEARING", "keep it on until something better turns up"
+        if lines:
+            v.potential = "Next upgrade here: look for " + "  ·  ".join(lines)
+        v.item_lines = getattr(item, "mod_lines", []) or []
+        self.dashboard.record(item, v, self.build)
+        self.session.on_check(v.label, None, item.display)
+        if not self.dashboard.visible:
+            self.overlay.show(item, v)
+
+    def _test_clipboard(self):
+        self._handle(self._read_clip(), force=True)
+
+
+HOWTO = [
+("Get started (2 minutes, once)", """
+1. Start PoE2 in Windowed Fullscreen (Options → Graphics). It looks like
+   fullscreen, and the panels draw on top of it.
+2. Open your inventory, hover each item you're wearing and press Ctrl+C.
+   A popup confirms each one. Empty slots fill themselves.
+3. Home → Make my loot filter, then in the game: Options → Game → Item Filter
+   → ExileAdvisor → Save.
+4. Played on another platform (like PS5)? Home → Set my level… once.
+That's it. Everything else is optional."""),
+
+("Is this item better? (Ctrl+C)", """
+Hover any item (on the ground, in your stash, at a vendor) and press Ctrl+C.
+A popup by your cursor shows:
+   UPGRADE (green)    better for your build than what you wear in that slot
+   UPGRADE* (yellow)  better, but read the warning under it
+   SIDEGRADE (grey)   about the same
+   DOWNGRADE (red)    worse
+Under it, one line says what to do with the item:
+   WEAR · KEEP · SALVAGE · DISENCHANT · SELL · IDENTIFY
+(Copy something you're already wearing and it says WEARING, with how that
+slot ranks and what to look for in your next upgrade there.)
+plus ✦ potential (what empty rune sockets could make it) and ⚒ crafting
+(which orb to use next, or "don't waste orbs").
+The small grey line says which of your items it compared against.
+It can be wrong: verdicts are estimates from the item text and a simple
+picture of your build. A ⚠ "Not scored" line means part of the item
+wasn't counted, so judge that part yourself before selling."""),
+
+("I put something on: tell the tool", """
+Hover the item you're now wearing and press Ctrl+Alt+C. It's saved as worn.
+Re-checking an item with Ctrl+C never changes your gear, so check as often as you like.
+(Prefer the old shortcut? Settings → "Ctrl+C twice on an upgrade = I put it on".)
+Changed your mind? Ctrl+Shift+Z, or the quick menu → Undo."""),
+
+("Shop a vendor fast", """
+1. Open the vendor. Keep Gear Goals open if you like.
+2. Click the 🔍 Vendor search line on Gear Goals (or press Ctrl+Shift+V).
+3. Click the vendor's "Type keywords here…" box and press Ctrl+V.
+   Items with the stats you want light up, on every vendor tab.
+4. Ctrl+C anything that lights up for the verdict.
+Want a different focus? Ctrl+Shift+E → Vendor search and pick one:
+   Smart (follows your goals) · Resistances · Life & defence · Damage ·
+   Weapon upgrade · Speed · My own search (type it on the Loot filter tab).
+Your pick is remembered for Ctrl+Shift+V and the Gear Goals line.
+The game's search box only holds about 50 characters, so searches use
+short pieces of item text: "cold r" lights up Cold Resistance, "m li"
+maximum Life, "ck sp" Attack Speed. Anything with ANY of them lights up,
+so Ctrl+C the highlighted items to see which are real upgrades.
+The full breakdown (Ctrl+Shift+Space) keeps "Best finds in this area"."""),
+
+("What should I upgrade next? (Gear Goals)", """
+Ctrl+Shift+E → Gear goals. It lists what to fix first (weak resistances, an old
+weapon, empty sockets), then your slots from weakest to strongest, each with
+what to look for. It updates whenever you capture gear."""),
+
+("The quick menu and keys", """
+Ctrl+Shift+E opens a menu at your mouse. Click what you want:
+   Gear goals · Full breakdown · Boss card (in a boss area) · Hide/show
+   overlays · Vendor search · Update loot filter · Undo last gear change ·
+   This session · Cosmetics · Exile Advisor window · Exit (asks first)
+Direct keys:
+   Ctrl+C          check an item          Ctrl+Alt+C     "I'm wearing this"
+   Ctrl+Shift+Space full breakdown        Ctrl+Shift+V   copy vendor search
+   Ctrl+Shift+Z    undo gear change       Ctrl+Shift+F   update loot filter
+PoE2 reacts to most letters and F-keys even with Ctrl+Shift held, which is
+why the rest live in the menu. You can set your own keys in Settings.
+Keys only work while PoE2 or Exile Advisor is the active window."""),
+
+("Move, hide or recolour the panels", """
+Drag any window (panels, the item popup, the quick menu) by grabbing it anywhere.
+Panels stay where you put them. A plain click still closes the popup or picks a menu item.
+Hide everything for a fight: Ctrl+Shift+E → Hide / show overlays.
+Cosmetics: Ctrl+Shift+E → Cosmetics › for where your cosmetics live in game, the shop and your
+shop watchlist (those two open in your browser; Exile Advisor never handles your log-in).
+Darker or lighter: Home → the Lighter/Darker slider.
+Colours: Settings → Theme. 11 built in (Grim Iron, Exile Magenta, Ember Gold, Ember Tide, Frost Cyan,
+Verdant Toxic, Blood Crimson, Void Violet, Ashen Silver, Sekhema Sand,
+High Contrast). Make my own… saves an editable copy; Load a theme file…
+adds one someone shared with you.
+The Exile Advisor window: drag it by its title plate, resize it from the grip
+in the bottom corner, and use – to minimise. Its ✕ hides it and the tool
+keeps running.
+Bring it back with Ctrl+Shift+E → Exile Advisor window (or start Exile
+Advisor again). Close the tool completely: Ctrl+Shift+E → Exit. You can
+also set a show/hide key for the window in Settings → More hotkeys."""),
+
+("Boss cards, deaths and your session", """
+As you play, the tool follows the game's log: the area you're in and its level
+(shown at the top of Gear Goals), and your deaths.
+   Boss card   walk into a boss's area and a short card shows what to watch
+               for and what to bring, with a link to the wiki for the full
+               fight. Cards arrive with the 1.0 update. Ctrl+Shift+E shows
+               the card again while you're in that area.
+   Death hint  3 deaths in one area brings a short tip on what usually helps.
+   Session     Ctrl+Shift+E → This session: time, levels gained, areas,
+               deaths, items checked and the best upgrade you found.
+Cards open at the top of the screen; drag one and the rest open there.
+Turn any of these off in Settings."""),
+
+("Loot filter", """
+Home → Make my loot filter. It downloads NeverSink's filter the first time,
+picks the strictness for your level and highlights your build's gear on top.
+Options (colours, sounds, hiding gear you can't use) are on the Loot filter tab.
+It rebuilds itself when you change gear and when NeverSink updates (checked
+once a day). Each time, re-pick ExileAdvisor in Options → Game → Item Filter
+to load the new version."""),
+
+("Crafting and sockets", """
+The ⚒ line tells you the next orb for an item worth keeping:
+   white base → Transmutation, then Augmentation (or Alchemy for a rare)
+   magic, 1 mod → Augmentation · magic, 2 good mods → Regal
+   rare with free mod slots → Exalted Orb (only on gear you'll keep)
+   quality → Armourer's Scrap (armour), Whetstone (weapons), Etcher (caster)
+   no socket → Artificer's Orb, then a rune
+The ✦ line shows what runes in empty sockets would do."""),
+
+("Something's wrong", """
+Run the Self-check (button below). It tests your keys, the game log, the
+filter and the frame art, and Copy results gives you a report to share.
+Wrong level? Home → Set my level…   Wrong build? Home → Correct my build.
+Wrong item compared? Ctrl+Alt+C the item you really wear.
+Settings → Report a problem opens the folder with error.log and
+unknown_mods.txt. Settings → Back up my setup… / Restore… for a new PC."""),
+
+("Is this safe? (keylogger, privacy, bans)", """
+Bans: it follows GGG's third-party tool policy. It never touches the game,
+its memory or its files, and never presses keys or clicks for you. GGG
+doesn't approve any tool, so nobody can honestly promise "100% safe".
+Not a keylogger: it watches only for its own hotkeys. Every other key is
+ignored, nothing you type is saved or sent, and your keys still reach the
+game unchanged. Hotkeys only work while PoE2 or this window is active.
+What it reads: the clipboard once per Ctrl+C you press, the game's log
+(level, class, area, deaths: only new lines), and its own files.
+Never the screen, never other programs, never your other files.
+Internet: GitHub once a day (NeverSink's filter and "is there a new
+Exile Advisor?"; both can be turned off), PyPI once on first start (the
+hotkey library), and pobb.in or poe.ninja only if you paste a Path of
+Building link. Nothing else.
+Updates: only when you click Update now. It downloads from GitHub,
+checks the published checksum (refuses if it doesn't match), keeps a
+copy of your current version, then restarts. Your gear stays.
+No accounts, no tracking: no analytics, no ads, no sign-in. It never asks
+for your password or session, and never talks to GGG's servers.
+Sharing a report? Self-check's Copy results hides your Windows user name.
+Full details, how to check your download and how to uninstall: the
+README's "Safety, privacy and trust" section.
+Not affiliated with or endorsed by Grinding Gear Games."""),
+]
+
+
+def main():
+    global SCALE, BASE_SCALE
+    if sys.platform == "win32":
+        # Draw at the screen's real resolution instead of letting Windows stretch a blurry copy.
+        try:
+            import ctypes
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            except Exception:
+                ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+    import socket
+    import traceback
+    lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        lock.bind(("127.0.0.1", INSTANCE_PORT))      # second copy can't bind: it's already running
+        lock.listen(1)
+    except OSError:
+        try:                                        # already running: ask it to show its window
+            with socket.create_connection(("127.0.0.1", INSTANCE_PORT), timeout=2) as c:
+                c.sendall(b"show")
+            return
+        except OSError:
+            r = tk.Tk(); r.withdraw()
+            messagebox.showinfo("Exile Advisor", "Exile Advisor is already running (check your taskbar).")
+            r.destroy()
+            return
+    sys.excepthook = lambda t, v, tb: log_error("crash", "".join(traceback.format_exception(t, v, tb)))
+    root = tk.Tk()
+    root._instance_lock = lock
+
+    def on_tk_error(exc, val, tb):
+        log_error("ui", "".join(traceback.format_exception(exc, val, tb)))
+        try:
+            root.nametowidget(".")  # still alive
+            app_ = getattr(root, "_app", None)
+            if app_:
+                app_._flash("Something went wrong; it's been logged (Settings → Report a problem).")
+        except Exception:
+            pass
+    root.report_callback_exception = on_tk_error
+    try:
+        SCALE = BASE_SCALE = max(1.0, root.winfo_fpixels("1i") / 96.0)
+    except tk.TclError:
+        SCALE = BASE_SCALE = 1.0
+    pick_fonts(root)
+    root._app = App(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

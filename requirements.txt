@@ -1,0 +1,8 @@
+# Needed to run Exile Advisor (Python 3.10+ with tkinter, which the python.org installer includes)
+keyboard>=0.13.5
+
+# Only needed to re-cut the frame art with tools/extract_frame_art.py
+# numpy
+# scipy
+# Pillow
+# (numpy, scipy and Pillow are used by tools/extract_frame_art.py)

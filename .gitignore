@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Builds
+build/
+dist/
+*.spec
+*.zip
+
+# Never commit anyone's personal data or downloaded filters
+settings.json
+build.json
+error.log
+unknown_mods.txt
+backups/
+neversink/
+NeverSink*.filter
+ExileAdvisor.filter
+
+# OS / editors
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
