@@ -20,6 +20,8 @@ Press **Ctrl+C** on any item and get a verdict for *your* build: should you wear
   <img src="docs/main-window.jpg" alt="The main window and the welcome screen, which explains what the tool reads and how it stays within GGG's rules" width="70%">
 </p>
 
+**[⬇ Download the latest version](https://github.com/MrAnderson-101/exile-advisor/releases)** (pick `ExileAdvisor.zip` under Assets), then follow [Install](#install-2-minutes).
+
 Free and source-available. Playing with it on stream or video is always fine; selling it isn't (see [License](#license)).
 
 **New here? Read [Safety, privacy and trust](#safety-privacy-and-trust) first.** It covers what the tool can and can't see, everything it connects to, and how to check all of it yourself.
@@ -32,7 +34,7 @@ See [CHANGELOG.md](CHANGELOG.md) for every release.
 Needs: Windows 10 or 11, and PoE2 running on that PC (Steam or standalone). Console and cloud gaming (GeForce NOW and similar) can't run overlays.
 
 1. Install **Python 3.10 or newer** (the latest from python.org is best) and tick **"Add python.exe to PATH"** in the installer.
-2. Right-click `ExileAdvisor.zip` → **Extract All**, then double-click **Run Exile Advisor.bat**. The first start installs one small library.
+2. Download `ExileAdvisor.zip` from [Releases](https://github.com/MrAnderson-101/exile-advisor/releases) (under Assets, not "Source code"), right-click it → **Extract All**, then double-click **Run Exile Advisor.bat**. The first start installs one small library.
 3. Set PoE2 to **Windowed Fullscreen** (Options → Graphics). It looks like fullscreen, overlays draw on top, and **Ctrl+Shift+E → Exile Advisor window** brings this window up whenever you need it.
 4. In game, hover each item you're wearing and press **Ctrl+C**. Empty slots fill themselves. That's the setup.
 
