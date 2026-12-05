@@ -31,7 +31,7 @@ Free and source-available. Playing with it on stream or video is always fine; se
 See [CHANGELOG.md](CHANGELOG.md) for every release.
 
 ## Install (2 minutes)
-Needs: Windows 10 or 11, and PoE2 running on that PC (Steam or standalone). Console and cloud gaming (GeForce NOW and similar) can't run overlays.
+Needs: Windows 10 or 11, and PoE2 running on that PC (Steam or standalone). Console and cloud gaming (GeForce NOW and similar) can't run overlays. Item checks work in the English, Russian, German, Portuguese, Spanish, Japanese, Korean and Traditional Chinese game clients (see [Game languages](#game-languages)).
 
 1. Install **Python 3.10 or newer** (the latest from python.org is best) and tick **"Add python.exe to PATH"** in the installer.
 2. Download `ExileAdvisor.zip` from [Releases](https://github.com/MrAnderson-101/exile-advisor/releases) (under Assets, not "Source code"), right-click it → **Extract All**, then double-click **Run Exile Advisor.bat**. The first start installs one small library.
@@ -63,6 +63,15 @@ It works out by itself:
 - It can't see your character sheet, so it warns when an item needs far more Strength, Dexterity or Intelligence than anything you wear. Type your attributes on *My gear → Advanced* for an exact check.
 - Any other line it can't score is shown on the verdict as **⚠ Not scored, so judge it yourself**, and the SELL/DISENCHANT advice tells you to check that line first. Nothing is silently ignored.
 - Lines it can't read are saved to `unknown_mods.txt` (Settings → Report a problem) so they can be added.
+
+## Game languages
+Item checks (Ctrl+C) work in the **English, Russian, German, Portuguese, Spanish, Japanese, Korean and Traditional Chinese** game clients. When you copy an item in another language, Exile Advisor converts the text to English on your PC first, then judges it exactly as it would in English. Nothing is sent anywhere.
+
+Support for languages other than English is **new and experimental**:
+- A line it can't convert is shown as **⚠ Not scored**, never guessed. If you see one, a [bug report](https://github.com/MrAnderson-101/exile-advisor/issues/new/choose) with the copied item text (Ctrl+C, then paste) helps fix it for everyone.
+- **Vendor searches** use English words, so they won't light anything up in a non-English client. Exile Advisor tells you when you copy one.
+- **Level, zone and death tracking** read the game's log file, which uses your client's language, so for now these work in English only. Set your level by hand on Home → Set my level….
+- The translations come from [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2)'s game data (MIT licence). See [Credits](#credits).
 
 ## Loot filter
 Pick the base filter on the *Loot filter* tab:
@@ -171,12 +180,14 @@ No auto-equip, auto-buy, auto-pickup or auto-click, ever. Extra hotkeys (Ctrl+Sh
 - **Level is behind** (you also play on console): Home → Set my level…. It switches back to the log once you level up on this PC.
 - **Something else looks off:** How to tab → Run Self-check…, then Copy results and paste them into a [bug report](https://github.com/MrAnderson-101/exile-advisor/issues/new/choose).
 - **Loot filter error in game:** Loot filter tab → untick the chase tier, write it again.
+- **Non-English client and a line shows ⚠ Not scored:** copy the item (Ctrl+C) and paste it into a [bug report](https://github.com/MrAnderson-101/exile-advisor/issues/new/choose).
 - **Anything else:** Settings → Report a problem opens the folder with `error.log` to attach.
 
 Your data lives in `%APPDATA%\ExileAdvisor\` (gear, settings, logs).
 
 ## Credits
 Loot filter base: **NeverSink's PoE2 filter**, MIT licence, (c) NeverSink. https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2 (its licence is saved next to it as `NeverSink-LICENSE.txt`).
+Game-language tables (`assets/i18n`) are built by `tools/build_translations.py` from **Exiled Exchange 2**'s data (MIT, https://github.com/Kvan7/Exiled-Exchange-2) and **RePoE** (MIT, https://github.com/repoe-fork). Their licences are in `assets/i18n`.
 Frame art is cut from the project's own frame template by `tools/extract_frame_art.py`. See THIRD_PARTY_NOTICES.md.
 
 This product isn't affiliated with or endorsed by Grinding Gear Games or NeverSink in any way.

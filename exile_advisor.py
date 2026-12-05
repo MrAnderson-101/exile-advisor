@@ -31,6 +31,7 @@ import advisor_filter as lf  # noqa: E402
 import advisor_themes as th  # noqa: E402
 import advisor_bosses as bosses  # noqa: E402
 import advisor_update as upd  # noqa: E402
+import advisor_i18n as i18n  # noqa: E402
 
 try:
     import keyboard  # passive global hotkey listener (never sends keys)
@@ -74,7 +75,7 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.8.0-beta"
+VERSION = "1.9.0-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
@@ -1403,6 +1404,15 @@ def dark_title_bar(root):
         dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(brd), 4)   # border
     except Exception:
         pass
+
+
+def _english_only_note():
+    """A warning for players on a non-English game client: vendor searches use English words."""
+    lang = getattr(i18n, "last_language", "English")
+    if lang == "English":
+        return ""
+    return (f"⚠ Vendor searches use English words, so they won't light anything up in a {lang} game client "
+            "(item checks work in your language).")
 
 
 def _blend(c1, c2, t):
@@ -2791,7 +2801,8 @@ class App:
     def _copy_text(self, text):
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
-        self._flash("Vendor search copied: click the vendor's search box and press Ctrl+V")
+        self._flash(_english_only_note() or "Vendor search copied: click the vendor's search box and press Ctrl+V",
+                    secs=10 if _english_only_note() else 6)
 
     def _fill_howto(self, t):
         """Contents at the top (click to jump), then each 'How do I…' section with a gold heading."""
@@ -3340,6 +3351,7 @@ class App:
                 self.root.clipboard_clear()
                 self.root.clipboard_append(text)
                 v = eng.Verdict("INFO", f"Vendor search copied: {name}", None, [], [],
+                                ([_english_only_note()] if _english_only_note() else []) +
                                 ["Click the vendor's search box and press Ctrl+V: matching items light up.",
                                  text, "Other searches: Ctrl+Shift+E → Vendor search"])
                 self.overlay.show(eng.Item(name="Exile Advisor", base="Exile Advisor"), v)

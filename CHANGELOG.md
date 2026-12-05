@@ -4,6 +4,19 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.9.0-beta] - 2026-12-05
+
+### Added
+- **Item checks in other game languages (experimental):** Russian, German, Portuguese, Spanish, Japanese,
+  Korean and Traditional Chinese game clients. A copied item is converted to English on your PC, then
+  judged as normal. Lines it can't convert show as "⚠ Not scored", never guessed.
+- A warning when you copy a vendor search while playing in a non-English client (searches use English words).
+- `tools/build_translations.py` rebuilds the language tables after a game patch.
+
+### Notes
+- Level, zone and death tracking still read the log in English only.
+- Language data: Exiled Exchange 2 and RePoE (both MIT). See THIRD_PARTY_NOTICES.md.
+
 ## [1.8.0-beta] - 2026-12-03
 
 ### Added

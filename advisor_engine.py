@@ -315,12 +315,19 @@ def _looks_like_mod(it, line: str) -> bool:
 
 
 def parse_game_item(text: str) -> Item | None:
-    """Parse the text PoE2 copies with Ctrl+C (or Ctrl+Alt+C)."""
+    """Parse the text PoE2 copies with Ctrl+C (or Ctrl+Alt+C). Non-English clients are converted first."""
+    original = text
+    if text and not text.lstrip().startswith("Item Class:"):
+        try:
+            import advisor_i18n
+            text = advisor_i18n.to_english(text)
+        except Exception:      # a translation problem must never stop an English read
+            pass
     if not text or not text.lstrip().startswith("Item Class:"):
         return None
     blocks = [[l.strip() for l in b.strip().splitlines() if l.strip()] for b in text.split("--------")]
     blocks = [b for b in blocks if b]
-    it = Item(raw=text)
+    it = Item(raw=original)
     header = blocks[0]
     names = []
     for l in header:

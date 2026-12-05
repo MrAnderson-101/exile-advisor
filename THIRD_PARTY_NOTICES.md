@@ -10,6 +10,19 @@ licence is saved next to the downloaded files as `NeverSink-LICENSE.txt`.
 Used to listen for Exile Advisor's hotkeys without blocking them. MIT License.
 https://github.com/boppreh/keyboard
 
+## Exiled Exchange 2 (game-language data)
+`assets/i18n/*.json` (except `base_classes.json`) is built by `tools/build_translations.py` from the
+translated stat, item and item-text data in Exiled Exchange 2 (https://github.com/Kvan7/Exiled-Exchange-2),
+a fork of Awakened PoE Trade. MIT License, Copyright (c) 2020 Alexander Drozdov. Full licence:
+`assets/i18n/LICENSE-Exiled-Exchange-2.txt`.
+
+## RePoE
+`assets/i18n/base_classes.json` is built from RePoE's PoE2 data export (https://github.com/repoe-fork/poe2).
+MIT License, Copyright (c) 2016 brather1ng. Full licence: `assets/i18n/LICENSE-RePoE.txt`.
+
+The game text inside these tables (stat wordings, item names) is from Path of Exile 2 and belongs to
+Grinding Gear Games.
+
 ## Frame art
 The panel frame in `assets/` (corners with their flourishes and bottom-corner web ornament, edges,
 title plate and both skull crests) is cut by `tools/extract_frame_art.py` from an AI-generated frame

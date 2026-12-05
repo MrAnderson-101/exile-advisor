@@ -385,5 +385,79 @@ try:
 except ImportError:
     pass
 
+# --- non-English game clients: copied items are converted to English before scoring
+import advisor_i18n as i18n  # noqa: E402
+from tests.sample_items import ITEMS as _SAMPLES  # noqa: E402
+_RU_BOW = """Класс предмета: Луки
+Редкость: Редкий
+Grim Stinger
+Лук часового
+--------
+Физический урон: 12-20
+Урон от стихий: 10-13 (augmented), 1-4 (augmented), 1-5 (augmented)
+Шанс крит. попадания: 5.00%
+Атак в секунду: 1.21
+--------
+Требуется: Уровень 11, 23 Ловкость
+--------
+Уровень предмета: 18
+--------
+Добавляет от 4 до 6 урона от огня (implicit)
+--------
+27% шанс нанести дополнительный удар по цепи
+Добавляет от 6 до 7 урона от огня
+Добавляет от 1 до 4 урона от холода
+Добавляет от 1 до 5 урона от молнии
++10% к бонусу критического урона
+5% повышение скорости атаки
++12 к ловкости"""
+_DE_BOW = """Gegenstandsklasse: Bögen
+Seltenheit: Selten
+Grim Stinger
+Wächterinbogen
+--------
+Physischer Schaden: 12-20
+Elementarschaden: 10-13 (augmented), 1-4 (augmented), 1-5 (augmented)
+Kritische Trefferchance: 5.00%
+Angriffe pro Sekunde: 1.21
+--------
+Erfordert: Stufe 11, 23 Geschick
+--------
+Gegenstandsstufe: 18
+--------
+Fügt 4 bis 6 Feuerschaden hinzu (implicit)
+--------
+27% Chance, sich ein zusätzliches Mal zu verketten
+Fügt 6 bis 7 Feuerschaden hinzu
+Fügt 1 bis 4 Kälteschaden hinzu
+Fügt 1 bis 5 Blitzschaden hinzu
++10% zu Bonus für kritische Treffer
+5% erhöhte Angriffsgeschwindigkeit
++12 zu Geschick"""
+_en_bow = e.parse_game_item(_SAMPLES["bow"])
+for _lang, _txt in (("Russian", _RU_BOW), ("German", _DE_BOW)):
+    _it = e.parse_game_item(_txt)
+    check(f"{_lang} item is read", _it is not None)
+    if _it:
+        check(f"{_lang} item: class from base", _it.item_class == "Bows", _it.item_class)
+        check(f"{_lang} item: base", _it.base == "Warden Bow", _it.base)
+        check(f"{_lang} item: same stats as English", _it.stats == _en_bow.stats,
+              {k: (_en_bow.stats.get(k), _it.stats.get(k)) for k in set(_en_bow.stats) | set(_it.stats)
+               if _en_bow.stats.get(k) != _it.stats.get(k)})
+        check(f"{_lang} item: requirements", (_it.req_level, _it.req_attr) == (11, {"dex": 23}),
+              (_it.req_level, _it.req_attr))
+        check(f"{_lang} item: nothing left unread", not _it.unknown, _it.unknown)
+        check(f"{_lang} item: raw text kept as copied", _it.raw == _txt)
+        check(f"{_lang} item: language noticed", i18n.last_language == _lang, i18n.last_language)
+check("English text passes through unchanged", i18n.to_english(_SAMPLES["bow"]) == _SAMPLES["bow"])
+check("English resets the language", (e.parse_game_item(_SAMPLES["bow"]), i18n.last_language)[1] == "English")
+check("an unknown language is left alone", i18n.to_english("Klasa przedmiotu: Łuki") == "Klasa przedmiotu: Łuki")
+check("singular wording for 1 (not '1 additional Arrows')",
+      i18n._stat(i18n._load("ja"), "弓によるアタックは矢を追加で1本放つ") == "Bow Attacks fire an additional Arrow")
+for _l in i18n.LANG_FILES:
+    _t = i18n._load(_l)
+    check(f"{_l} table loads with requirements, labels and stats",
+          _t["_req"] is not None and len(_t["labels"]) > 20 and len(_t["stats"]) > 4000 and len(_t["names"]) > 2000)
+
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)
