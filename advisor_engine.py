@@ -15,6 +15,8 @@ import re
 import urllib.request
 import xml.etree.ElementTree as ET
 import zlib
+
+GAME = "poe2"         # 'poe1' or 'poe2': set by the app at start-up
 from dataclasses import dataclass, field
 
 # ---------------------------------------------------------------------------
@@ -317,7 +319,7 @@ def _looks_like_mod(it, line: str) -> bool:
 def parse_game_item(text: str) -> Item | None:
     """Parse the text PoE2 copies with Ctrl+C (or Ctrl+Alt+C). Non-English clients are converted first."""
     original = text
-    if text and not text.lstrip().startswith("Item Class:"):
+    if text and not text.lstrip().startswith("Item Class:") and GAME == "poe2":   # translations are PoE2 data
         try:
             import advisor_i18n
             text = advisor_i18n.to_english(text)
@@ -656,7 +658,7 @@ def evaluate(it: Item, build: Build | None) -> Verdict:
     slots = CLASS_TO_SLOTS.get(it.item_class, [])
     if not slots:
         return Verdict("INFO", f"{it.item_class}: not a gear slot I compare", None, [], [], [])
-    if it.item_class in ("Life Flasks", "Mana Flasks", "Charms"):
+    if it.item_class in ("Life Flasks", "Mana Flasks", "Charms") and GAME == "poe2":
         try:
             import advisor_coach            # like-for-like charm and flask comparison
             v = advisor_coach.compare_charm_flask(it, build)

@@ -26,27 +26,33 @@ _GEN_RE = re.compile(r'Generating level (\d+) area "([^"]+)"')
 _SLAIN_RE = re.compile(r"\] : (.+?) has been slain\.")
 
 
-def candidate_log_paths() -> list[str]:
+GAME_FOLDER = {"poe2": "Path of Exile 2", "poe1": "Path of Exile"}
+GAME_NAME = {"poe2": "Path of Exile 2", "poe1": "Path of Exile 1"}
+GAME_SHORT = {"poe2": "PoE2", "poe1": "PoE1"}
+
+
+def candidate_log_paths(game: str = "poe2") -> list[str]:
     """Common install locations, plus every Steam library listed in libraryfolders.vdf."""
+    folder = GAME_FOLDER.get(game, GAME_FOLDER["poe2"])
     roots = []
     pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
     pf = os.environ.get("ProgramFiles", r"C:\Program Files")
     steam_dirs = [os.path.join(pf86, "Steam"), os.path.join(pf, "Steam")]
     for sd in steam_dirs:
-        roots.append(os.path.join(sd, "steamapps", "common", "Path of Exile 2"))
+        roots.append(os.path.join(sd, "steamapps", "common", folder))
         vdf = os.path.join(sd, "steamapps", "libraryfolders.vdf")
         try:
             with open(vdf, encoding="utf-8", errors="ignore") as f:
                 for p in re.findall(r'"path"\s+"([^"]+)"', f.read()):
-                    roots.append(os.path.join(p.replace("\\\\", "\\"), "steamapps", "common", "Path of Exile 2"))
+                    roots.append(os.path.join(p.replace("\\\\", "\\"), "steamapps", "common", folder))
         except OSError:
             pass
     for drive in "CDEFG":
-        roots.append(fr"{drive}:\SteamLibrary\steamapps\common\Path of Exile 2")
-        roots.append(fr"{drive}:\Games\Path of Exile 2")
-    roots.append(os.path.join(pf86, "Grinding Gear Games", "Path of Exile 2"))
-    roots.append(os.path.join(pf, "Grinding Gear Games", "Path of Exile 2"))
-    docs = os.path.join(os.path.expanduser("~"), "Documents", "My Games", "Path of Exile 2")
+        roots.append(os.path.join(f"{drive}:\\", "SteamLibrary", "steamapps", "common", folder))
+        roots.append(os.path.join(f"{drive}:\\", "Games", folder))
+    roots.append(os.path.join(pf86, "Grinding Gear Games", folder))
+    roots.append(os.path.join(pf, "Grinding Gear Games", folder))
+    docs = os.path.join(os.path.expanduser("~"), "Documents", "My Games", folder)
     roots.append(docs)
     out, seen = [], set()
     for r in roots:
@@ -63,9 +69,35 @@ def candidate_log_paths() -> list[str]:
     return out
 
 
-def find_log(saved: str = "") -> str:
+def game_of_log(path: str) -> str:
+    """'poe2' or 'poe1' from where a client log lives ('' if the path doesn't say)."""
+    parts = [x.lower() for x in re.split(r"[\\/]+", path or "")]
+    if "path of exile 2" in parts or any(x.startswith("path of exile 2") for x in parts):
+        return "poe2"
+    if "path of exile" in parts or "pathofexile" in parts:
+        return "poe1"
+    return ""
+
+
+def detect_game(saved: dict | None = None) -> str:
+    """The game whose log was written to most recently: the one you're playing ('' if no log found).
+    saved: {game: hand-picked log path} so a log in an unusual folder still counts."""
+    best, when = "", -1.0
+    for g in ("poe2", "poe1"):
+        extra = [(saved or {}).get(g, "")]
+        for p in [x for x in extra if x] + candidate_log_paths(g):
+            try:
+                t = os.path.getmtime(p)
+            except OSError:
+                continue
+            if t > when:
+                best, when = g, t
+    return best
+
+
+def find_log(saved: str = "", game: str = "poe2") -> str:
     """The client log the game wrote to most recently (a saved pick wins unless another log is newer)."""
-    found = [p for p in ([saved] if saved else []) + candidate_log_paths() if p and os.path.isfile(p)]
+    found = [p for p in ([saved] if saved else []) + candidate_log_paths(game) if p and os.path.isfile(p)]
     if not found:
         return ""
     return max(found, key=lambda p: os.path.getmtime(p))

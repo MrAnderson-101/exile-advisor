@@ -64,7 +64,15 @@ def _documents_dir():
     return os.path.join(os.path.expanduser("~"), "Documents")
 
 
-POE2_DIR = os.path.join(_documents_dir(), "My Games", "Path of Exile 2")
+GAME_DIR = os.path.join(_documents_dir(), "My Games", "Path of Exile 2")   # the game's filter folder
+GAME = "poe2"                   # which game: 'poe2' (default) or 'poe1'; set once at start-up by set_game()
+GAME_SHORT = "PoE2"
+GAME_NAME = "Path of Exile 2"
+# Settings that belong to one game (each game keeps its own); everything else (size, theme, keys, overlay
+# places) is shared.
+GAME_KEYS = {"log_path": "", "base_filter": "", "extra_bases": "", "min_ilvl": 1, "f_base": None, "f_strict": None,
+             "f_style": None, "f_theme": None, "search_preset": None, "custom_search": None, "ns_checked": None,
+             "weights_locked": None, "level_override": None}
 SETUP_MINUTES = 30
 # Extra hotkeys: every one of them acts only on Exile Advisor itself, never on the game.
 EXTRA_HOTKEYS = [
@@ -76,12 +84,57 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.10.0-beta"
+VERSION = "1.11.0-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
 NS_DIR = os.path.join(APP_DIR, "neversink")
 UNKNOWN_LOG = os.path.join(APP_DIR, "unknown_mods.txt")
+
+
+def set_game(game, frame_style=None):
+    """Switch everything game-specific: saved gear, filter folder, NeverSink's filter, log search, frame."""
+    global GAME, GAME_SHORT, GAME_NAME, GAME_DIR, BUILD_PATH, NS_DIR
+    GAME = "poe1" if game == "poe1" else "poe2"
+    GAME_SHORT, GAME_NAME = auto.GAME_SHORT[GAME], auto.GAME_NAME[GAME]
+    GAME_DIR = os.path.join(_documents_dir(), "My Games", auto.GAME_FOLDER[GAME])
+    # PoE2 keeps the file names it always had, so nothing saved before is lost
+    BUILD_PATH = os.path.join(APP_DIR, "build.json" if GAME == "poe2" else "build_poe1.json")
+    NS_DIR = os.path.join(APP_DIR, "neversink" if GAME == "poe2" else "neversink_poe1")
+    eng.GAME = GAME
+    lf.set_game(GAME)
+    set_frame_style(frame_style or GAME)
+
+
+def split_game_settings(settings, game):
+    """Each game keeps its own log, filter and search settings in settings['per_game'][game].
+    Moves the given game's values to the top level (where the app reads them)."""
+    pg = settings.setdefault("per_game", {})
+    if "poe2" not in pg:                       # first run with game select: what's there now was PoE2's
+        pg["poe2"] = {k: settings[k] for k in GAME_KEYS if k in settings}
+    for k in GAME_KEYS:
+        settings.pop(k, None)
+    for k, v in pg.get(game, {}).items():
+        settings[k] = v
+    for k, v in GAME_KEYS.items():
+        if v is not None:
+            settings.setdefault(k, v)
+    return settings
+
+
+def keep_game_settings(settings, game):
+    """The reverse of split_game_settings, done on every save."""
+    settings.setdefault("per_game", {})[game] = {k: settings[k] for k in GAME_KEYS if k in settings}
+    return settings
+
+
+def choose_game(settings):
+    """Settings → Game decides; on Auto, the game whose log was written last (the one you're playing)."""
+    pick = settings.get("game", "auto")
+    if pick in ("poe1", "poe2"):
+        return pick
+    saved = {g: v.get("log_path", "") for g, v in settings.get("per_game", {}).items()}
+    return auto.detect_game(saved) or settings.get("last_game") or "poe2"
 
 
 def log_error(where, exc_text):
@@ -253,6 +306,19 @@ def separator(parent, padx=12, pady=(8, 4)):
 # title glow and corner brackets are drawn so they stretch to any size.
 # ---------------------------------------------------------------------------
 ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+# One look per game: PoE2 = bronze with a blood-red stain on the skulls and corners, PoE1 = steel-blue with
+# silver. 'bronze' is the original frame (Settings → Classic bronze frame).
+FRAME_STYLES = ("poe2", "poe1", "bronze")
+FRAME_DIR = os.path.join(ASSET_DIR, "frames", "poe2")
+
+
+def set_frame_style(style):
+    global FRAME_DIR
+    style = style if style in FRAME_STYLES else "poe2"
+    d = os.path.join(ASSET_DIR, "frames", style)
+    FRAME_DIR = d if os.path.isdir(d) else ASSET_DIR
+    _IMG.clear()
+    _FRAME_META.clear()
 KEY = "#030201"                 # colour made fully transparent on Windows
 _IMG = {}
 # moulding profile, outside -> inside (dark iron)
@@ -309,7 +375,7 @@ def frame_metrics():
     pct = _art_pct()
     if "sizes" not in _FRAME_META:
         try:
-            with open(os.path.join(ASSET_DIR, "frame.json"), encoding="utf-8") as f:
+            with open(os.path.join(FRAME_DIR, "frame.json"), encoding="utf-8") as f:
                 _FRAME_META.update(json.load(f))
         except (OSError, ValueError):
             _FRAME_META["sizes"] = {}
@@ -324,8 +390,8 @@ def _art_file(name):
     """The pre-drawn size of an art file closest to the current scale (crisp at any display scaling)."""
     pct = _art_pct()
     stem = name[:-4]
-    path = os.path.join(ASSET_DIR, f"{stem}@{pct}.png") if pct != 100 else os.path.join(ASSET_DIR, name)
-    return path if os.path.exists(path) else os.path.join(ASSET_DIR, name)
+    path = os.path.join(FRAME_DIR, f"{stem}@{pct}.png") if pct != 100 else os.path.join(FRAME_DIR, name)
+    return path if os.path.exists(path) else os.path.join(FRAME_DIR, name)
 
 
 def _img(name):
@@ -341,13 +407,14 @@ def _img(name):
 def check_art():
     """Returns a list of problems loading the frame art (empty list = all good)."""
     probs = []
-    if not os.path.isdir(ASSET_DIR):
+    if not os.path.isdir(FRAME_DIR):
         return [f"The 'assets' folder is missing. It must sit next to exile_advisor.py:\n{ASSET_DIR}"]
+    rel = os.path.relpath(FRAME_DIR, os.path.dirname(ASSET_DIR))
     for n in ART_FILES:
-        if not os.path.exists(os.path.join(ASSET_DIR, n)):
-            probs.append(f"Missing file: assets\\{n}")
+        if not os.path.exists(os.path.join(FRAME_DIR, n)):
+            probs.append(f"Missing file: {rel}\\{n}")
         elif n.endswith(".png") and _img(n) is None:
-            probs.append(f"Couldn't load assets\\{n}: {_IMG_ERR.get(n, '?')}")
+            probs.append(f"Couldn't load {rel}\\{n}: {_IMG_ERR.get(n, '?')}")
     return probs
 
 
@@ -1297,7 +1364,7 @@ class SelfCheck:
         chk(sys.platform == "win32", "Running on Windows", "Not running on Windows: hotkeys and overlays need Windows")
         chk(keyboard is not None and a.hotkey_handle is not None, "Hotkeys are switched on",
             "Hotkeys aren't on (the 'keyboard' package is missing or a hotkey is invalid): run 'Run Exile Advisor.bat' again")
-        log = auto.find_log(a.settings.get("log_path", ""))
+        log = auto.find_log(a.settings.get("log_path", ""), GAME)
         chk(bool(log), f"Found the game log: {log}",
             "Couldn't find the game's Client.txt: level and area tracking are off (Settings → pick it by hand)")
         if log:
@@ -1325,9 +1392,9 @@ class SelfCheck:
             else:
                 chk(bool(a.area), f"Area from the log: {a._zone_text()}",
                     "No area in the log yet: change area once in game and press Re-check")
-        chk(os.path.isdir(POE2_DIR), "Found PoE2's filter folder", f"No PoE2 folder at {POE2_DIR}: start the game once")
-        folder = POE2_DIR if os.path.isdir(POE2_DIR) else APP_DIR
-        has_ns = any(f.startswith("NeverSink's filter 2") for f in (os.listdir(NS_DIR) if os.path.isdir(NS_DIR) else []))
+        chk(os.path.isdir(GAME_DIR), f"Found {GAME_SHORT}'s filter folder", f"No {GAME_SHORT} folder at {GAME_DIR}: start the game once")
+        folder = GAME_DIR if os.path.isdir(GAME_DIR) else APP_DIR
+        has_ns = any(lf.is_neversink_file(f) for f in (os.listdir(NS_DIR) if os.path.isdir(NS_DIR) else []))
         chk(has_ns, "NeverSink's filter is downloaded", "NeverSink isn't downloaded yet: Home → Make my loot filter")
         chk(os.path.isfile(os.path.join(folder, "ExileAdvisor.filter")), "Your loot filter is written",
             "No ExileAdvisor.filter yet: Home → Make my loot filter")
@@ -1754,7 +1821,6 @@ class MainFrame:
 class App:
     def __init__(self, root):
         self.root = root
-        root.title(f"Exile Advisor {VERSION} - PoE2")
         root.geometry(f"{px(900)}x{px(800)}")         # refitted to the contents once they're built
         root.minsize(px(820), px(600))
         os.makedirs(APP_DIR, exist_ok=True)
@@ -1765,6 +1831,12 @@ class App:
                                                          "panel_alpha": 0.5, "panel_clickthrough": False,
                                                          "goals_hotkey": "", "goals_alpha": 0.6,
                                                          "equip_hotkey": "ctrl+alt+c"})
+        split_game_settings(self.settings, "poe2")       # moves old single-game settings into PoE2's place
+        game = choose_game(self.settings)
+        set_game(game, "bronze" if self.settings.get("classic_frame") else None)
+        split_game_settings(self.settings, GAME)
+        self.settings["last_game"] = GAME
+        root.title(f"Exile Advisor {VERSION} - {GAME_SHORT}")
         try:
             guide.SEARCH_LIMIT = max(30, min(250, int(self.settings.get("search_limit", 50))))
         except (TypeError, ValueError):
@@ -1782,7 +1854,7 @@ class App:
         self.quickmenu = QuickMenu(self)
         self.card = Card(root, self.settings, self._save_settings)
         self.session = auto.Session()
-        self.boss_cards = bosses.load(APP_DIR)
+        self.boss_cards = bosses.load(APP_DIR) if GAME == "poe2" else []     # PoE1's cards come later
         self.zone_level = None
         self.char_name = None
         self._watch_pos = None         # byte position in the log the live watcher has read up to
@@ -1897,8 +1969,10 @@ class App:
         try:
             if self.settings.get("watch_log", True):
                 self._watch_ticks += 1
+                if self._watch_ticks % 20 == 0 and self._other_game_started():
+                    return
                 if not self._watch_path or self._watch_ticks % 20 == 0:   # re-find the log about once a minute
-                    path = auto.find_log(self.settings.get("log_path", ""))
+                    path = auto.find_log(self.settings.get("log_path", ""), GAME)
                     if path != self._watch_path:
                         self._watch_path, self._watch_pos = path, None
                         if path:
@@ -2023,6 +2097,7 @@ class App:
         return default
 
     def _save_settings(self):
+        keep_game_settings(self.settings, GAME)
         with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
             json.dump(self.settings, f, indent=2)
 
@@ -2030,7 +2105,7 @@ class App:
     def _ui(self):
         apply_main_theme(self.root)
         self._apply_frame_mode()
-        self.shell = MainFrame(self.root, frameless=self._frameless(), on_close=self._on_close_button,
+        self.shell = MainFrame(self.root, title=f"EXILE ADVISOR · {GAME_SHORT.upper()}", frameless=self._frameless(), on_close=self._on_close_button,
                                on_min=self._minimize, on_resized=lambda: setattr(self, "_user_sized", True))
         host = self.shell.inner
         nb = ttk.Notebook(host)
@@ -2286,7 +2361,7 @@ class App:
         self.base_filter = tk.StringVar(value=self.settings.get("base_filter", ""))
         ttk.Button(fr, text="Pick a filter file…", command=self._pick_filter).grid(row=0, column=2, sticky="w")
         ttk.Label(ft, text="Prefer another filter, like Cyberion's or Pecham's (both on the PoE forums)? Download it into "
-                           "your PoE2 folder (Documents\\My Games\\Path of Exile 2), then pick it as the Base filter: "
+                           f"your {GAME_SHORT} folder ({GAME_DIR}), then pick it as the Base filter: "
                            "Exile Advisor adds your build's highlights on top of it. Your own custom filters work the same way.",
                   style="Dim.TLabel", wraplength=px(840), justify="left").pack(anchor="w", pady=(6, 0))
         self.strict_hint = ttk.Label(fr, text="", style="Dim.TLabel")
@@ -2377,6 +2452,20 @@ class App:
         ttk.Checkbutton(ex2, text="Ctrl+C twice on an upgrade = I put it on", variable=self.twice_var,
                         command=lambda: (self.settings.__setitem__("copy_twice_equip", self.twice_var.get()),
                                          self._save_settings())).pack(side="left", padx=10)
+        gr = ttk.Frame(stf, padding=6); gr.pack(fill="x")
+        ttk.Label(gr, text="Game:").pack(side="left")
+        game_names = {"auto": "Auto (the one I'm playing)", "poe2": "Path of Exile 2", "poe1": "Path of Exile 1"}
+        self.game_var = tk.StringVar(value=game_names.get(self.settings.get("game", "auto"), game_names["auto"]))
+        gcb = ttk.Combobox(gr, textvariable=self.game_var, values=list(game_names.values()), state="readonly", width=26)
+        gcb.pack(side="left", padx=6)
+        gcb.bind("<<ComboboxSelected>>", lambda e: self._set_game(
+            next(k for k, v in game_names.items() if v == self.game_var.get())))
+        ttk.Label(gr, text=f"now: {GAME_NAME}. Each game keeps its own gear and filter.",
+                  foreground=DIM).pack(side="left", padx=6)
+        self.classic_var = tk.BooleanVar(value=self.settings.get("classic_frame", False))
+        ttk.Checkbutton(gr, text="Classic bronze frame", variable=self.classic_var,
+                        command=lambda: (self.settings.__setitem__("classic_frame", self.classic_var.get()),
+                                         self._save_settings(), self._restart())).pack(side="right")
         ex4 = ttk.Frame(stf, padding=6); ex4.pack(fill="x")
         for i, (key, label) in enumerate((("watch_log", "Follow the game log as I play"),
                                           ("boss_cards", "Boss card when I enter a boss area"),
@@ -2630,6 +2719,29 @@ class App:
             self._restart()
         poll()
 
+    def _other_game_started(self):
+        """Game on Auto and the other game's log is now the newer one: you switched games, so switch with you."""
+        if self.settings.get("game", "auto") != "auto":
+            return False
+        saved = {g: v.get("log_path", "") for g, v in self.settings.get("per_game", {}).items()}
+        other = auto.detect_game(saved)
+        if not other or other == GAME:
+            return False
+        self._flash(f"You're playing {auto.GAME_NAME[other]}: switching…")
+        self.settings["last_game"] = other
+        self._save_settings()
+        self.root.after(1500, self._restart)
+        return True
+
+    def _set_game(self, pick):
+        """Settings → Game: Auto, PoE2 or PoE1. Restarts so every part loads for that game."""
+        if pick == self.settings.get("game", "auto"):
+            return
+        self.settings["game"] = pick
+        self._save_settings()
+        if choose_game(self.settings) != GAME:
+            self._restart()
+
     def _restart(self):
         try:
             if keyboard is not None:
@@ -2725,20 +2837,20 @@ class App:
     def _tidy_filter_folder(self):
         """Older versions saved every NeverSink version into the game's filter folder, cluttering the game's
         filter list. Move the ones I downloaded (marked by the licence file I saved) into my own folder."""
-        if not os.path.isdir(POE2_DIR):
+        if not os.path.isdir(GAME_DIR):
             return
-        markers = [m for m in ("NeverSink-LICENSE.txt", "NeverSink-version.txt") if os.path.isfile(os.path.join(POE2_DIR, m))]
+        markers = [m for m in ("NeverSink-LICENSE.txt", "NeverSink-version.txt") if os.path.isfile(os.path.join(GAME_DIR, m))]
         if not markers:
             return              # never touch NeverSink files you put there yourself
         try:
             os.makedirs(NS_DIR, exist_ok=True)
             moved = 0
-            for f in os.listdir(POE2_DIR):
-                if (f.startswith("NeverSink's filter 2") and f.endswith(".filter")) or f in markers:
+            for f in os.listdir(GAME_DIR):
+                if lf.is_neversink_file(f) or f in markers:
                     dst = os.path.join(NS_DIR, f)
                     if os.path.exists(dst):
                         os.remove(dst)
-                    os.replace(os.path.join(POE2_DIR, f), dst)
+                    os.replace(os.path.join(GAME_DIR, f), dst)
                     moved += f.endswith(".filter")
             if moved:
                 self._flash(f"Tidied the game's filter list: moved {moved} NeverSink versions into my own folder")
@@ -3641,7 +3753,7 @@ class App:
     # ---- game log: level + class (also read when you press the hotkey)
     def _update_from_log(self):
         b = self.build
-        path = auto.find_log(self.settings.get("log_path", ""))
+        path = auto.find_log(self.settings.get("log_path", ""), GAME)
         if path and path != self.settings.get("log_path"):
             self.settings["log_path"] = path
             self._save_settings()
@@ -3730,7 +3842,7 @@ class App:
             self._one_click_filter(quiet=True)
 
     def _pick_log(self):
-        path = filedialog.askopenfilename(title="Find Path of Exile 2's logs\\Client.txt",
+        path = filedialog.askopenfilename(title=f"Find {GAME_NAME}'s logs\\Client.txt",
                                           filetypes=[("Client.txt", "Client.txt"), ("Text", "*.txt")])
         if path:
             self.settings["log_path"] = path
@@ -3767,8 +3879,8 @@ class App:
         """NeverSink, then every filter already in the game's folder (other than ours and NeverSink's), then
         'pick a file' and 'none'."""
         found = []
-        if os.path.isdir(POE2_DIR):
-            for f in sorted(os.listdir(POE2_DIR), key=str.lower):
+        if os.path.isdir(GAME_DIR):
+            for f in sorted(os.listdir(GAME_DIR), key=str.lower):
                 if f.lower().endswith(".filter") and f.lower() != "exileadvisor.filter" \
                         and not f.startswith("NeverSink's filter"):
                     found.append("Your filter: " + f[:-7])
@@ -3781,7 +3893,7 @@ class App:
             self._pick_filter()
             return
         if base.startswith("Your filter: "):
-            cand = os.path.join(POE2_DIR, base[len("Your filter: "):] + ".filter")
+            cand = os.path.join(GAME_DIR, base[len("Your filter: "):] + ".filter")
             if os.path.isfile(cand):        # a file picked from elsewhere keeps its own path
                 self.settings["base_filter"] = cand
         for k, var in (("f_base", self.f_base), ("f_strict", self.f_strict), ("f_style", self.f_style),
@@ -3837,7 +3949,7 @@ class App:
                 messagebox.showinfo("Exile Advisor", "Ctrl+C a few of the items you're wearing first, so I know your build.")
             return
         mode = self.settings.get("f_base", "NeverSink (recommended)")
-        folder = POE2_DIR if os.path.isdir(POE2_DIR) else APP_DIR
+        folder = GAME_DIR if os.path.isdir(GAME_DIR) else APP_DIR
         base_path = ""
         if mode.startswith("NeverSink"):
             strict = lf.STRICT_LABELS.get(self.settings.get("f_strict", "Auto (by my level)")) or \
@@ -4092,7 +4204,7 @@ class App:
         self._flash("Weights saved")
 
     def _pick_filter(self):
-        p = filedialog.askopenfilename(initialdir=POE2_DIR if os.path.isdir(POE2_DIR) else None,
+        p = filedialog.askopenfilename(initialdir=GAME_DIR if os.path.isdir(GAME_DIR) else None,
                                        filetypes=[("PoE filter", "*.filter"), ("All", "*.*")])
         if p:
             self.base_filter.set(p)
@@ -4117,7 +4229,7 @@ class App:
             self._note_unknown(item)
         if item is None:
             if force:
-                messagebox.showinfo("Exile Advisor", "Clipboard doesn't hold a PoE2 item.\n"
+                messagebox.showinfo("Exile Advisor", f"Clipboard doesn't hold a {GAME_SHORT} item.\n"
                                                      "Hover an item in game and press Ctrl+C.")
             return
         self._ensure_build()

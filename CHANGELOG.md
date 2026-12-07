@@ -4,6 +4,24 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.11.0-beta] - 2026-12-07
+
+### Added
+- **Path of Exile 1 support (early):** one app for both games. On *Auto* (the default) it follows the game
+  whose log was written last and switches when you change games. *Settings → Game* fixes it to one game.
+- Each game keeps its own gear (`build_poe1.json` for PoE1), game log, loot filter and vendor search settings.
+  Size, theme, hotkeys and overlay positions are shared.
+- PoE1 loot filters use NeverSink's PoE1 filter (github.com/NeverSinkDev/NeverSink-Filter) and PoE1's weapon
+  classes, and leave out PoE2-only filter conditions so the game accepts the file.
+- A frame per game: PoE2 keeps the bronze frame with a blood-red stain on the skulls and corners, PoE1 gets
+  steel-blue with silver. The title plate shows the game. *Settings → Classic bronze frame* brings back the
+  original look.
+
+### Changed
+- The frame art moved to `assets/frames/<style>/`.
+- In PoE1 the coach gives the tips that hold in both games (resistances, passive points, weapon age, ring
+  bases). Boss Cards, charm comparison and other-language item checks are PoE2-only for now.
+
 ## [1.10.0-beta] - 2026-12-07
 
 ### Added

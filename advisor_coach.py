@@ -98,17 +98,22 @@ def coach_steps(build, card: dict | None = None, limit: int = 5) -> list[tuple[s
     for el, v in short[:2]:
         if el not in boss_els and (v >= 60 or (boss_els and v >= 20)):
             continue          # before a boss, its elements come first; others only if very low
+        if eng.GAME == "poe1":
+            steps.append(("fix", f"{el.title()} resistance is {v:g}%: get it toward 75% (resistance on rings, belt, "
+                                 "boots, gloves and helmet; a crafting bench craft fills an open suffix)."))
+            continue
         how = f"{RUNE_FOR[el]} in an armour socket, a {'Topaz' if el == 'lightning' else 'Ruby' if el == 'fire' else 'Sapphire'} Ring, or crafted on rings/belt/boots/gloves"
         steps.append(("fix", f"{el.title()} resistance is {v:g}%: get it toward 75% ({how})."))
     if res and not entered:
         steps.append(("tip", "Type your resistances from the character sheet (C) on My gear → Advanced: "
-                             "runes, charms and passives count too, so the sheet is exact."))
+                             + ("passives and flasks count too" if eng.GAME == "poe1" else
+                                "runes, charms and passives count too") + ", so the sheet is exact."))
     # 2. free power you can claim right now
     unspent = _num(build, "UnspentPoints")
     if unspent and unspent > 0:
         steps.append(("fix", f"You have {unspent:g} unspent passive point{'s' if unspent != 1 else ''}: free power. "
                              "Resistance or life nodes near your path are a great use."))
-    spare = _num(build, "SpareSpirit")
+    spare = _num(build, "SpareSpirit") if eng.GAME == "poe2" else None
     if spare and spare >= 30:
         steps.append(("fix", f"{spare:g} Spirit unused: turn on another aura or herald (most cost 30)."))
     # 3. weapon age
@@ -127,7 +132,10 @@ def coach_steps(build, card: dict | None = None, limit: int = 5) -> list[tuple[s
             steps.append(("tip", f"Your {r.base} gives {has} resistance you have plenty of. "
                                  f"A {base} gives {want} instead."))
             break
-    # 5. charms
+    # 5. charms (PoE2 only)
+    if eng.GAME == "poe1":
+        steps.sort(key=lambda s: s[0] != "fix")
+        return steps[:limit]
     slots = charm_slots(build)
     have = sum(1 for s in build.slots if s.startswith("Charm"))
     if slots and have < slots:

@@ -1,4 +1,4 @@
-# Exile Advisor (Path of Exile 2)
+# Exile Advisor (Path of Exile 2 and Path of Exile 1)
 
 > **Public beta.** It works end to end, but expect rough edges, especially in the first week after PoE2 1.0 (Dec 11, 2026). Bug reports help a lot: see [Troubleshooting](#troubleshooting).
 
@@ -23,6 +23,8 @@ Press **Ctrl+C** on any item and get a verdict for *your* build: should you wear
 **[⬇ Download the latest version](https://github.com/MrAnderson-101/exile-advisor/releases)** (pick `ExileAdvisor.zip` under Assets), then follow [Install](#install-2-minutes).
 
 Free and source-available. Playing with it on stream or video is always fine; selling it isn't (see [License](#license)).
+
+**Plays PoE1 too.** One app for both games: it follows whichever game you're playing (see [PoE1 and PoE2](#poe1-and-poe2)).
 
 **New here? Read [Safety, privacy and trust](#safety-privacy-and-trust) first.** It covers what the tool can and can't see, everything it connects to, and how to check all of it yourself.
 
@@ -66,8 +68,16 @@ It works out by itself:
 - Any other line it can't score is shown on the verdict as **⚠ Not scored, so judge it yourself**, and the SELL/DISENCHANT advice tells you to check that line first. Nothing is silently ignored.
 - Lines it can't read are saved to `unknown_mods.txt` (Settings → Report a problem) so they can be added.
 
+## PoE1 and PoE2
+One download covers both games. Exile Advisor picks the game whose log was written last, which is the one you're playing, and switches when you change games. To fix it to one game, use **Settings → Game**.
+
+- **PoE2** is the main game and has every feature. Its window has a bronze frame with blood-red skulls.
+- **PoE1 support is new (1.11.0-beta).** Gear capture, item verdicts, Gear Goals, the coach's resistance and passive-point tips, and loot filters built on [NeverSink's PoE1 filter](https://github.com/NeverSinkDev/NeverSink-Filter) all work. PoE1 item checks are still being tuned with real items, and Boss Cards and the other game languages are PoE2-only for now. Its window has a steel-blue frame with silver skulls.
+- Each game keeps its **own gear, game log and loot filter settings**. Your size, theme, hotkeys and overlay positions are shared.
+- Prefer the original look? Tick **Settings → Classic bronze frame**.
+
 ## Game languages
-Item checks (Ctrl+C) work in the **English, Russian, German, Portuguese, Spanish, Japanese, Korean and Traditional Chinese** game clients. When you copy an item in another language, Exile Advisor converts the text to English on your PC first, then judges it exactly as it would in English. Nothing is sent anywhere.
+PoE2's item checks (Ctrl+C) work in the **English, Russian, German, Portuguese, Spanish, Japanese, Korean and Traditional Chinese** game clients. When you copy an item in another language, Exile Advisor converts the text to English on your PC first, then judges it exactly as it would in English. Nothing is sent anywhere.
 
 Support for languages other than English is **new and experimental**:
 - A line it can't convert is shown as **⚠ Not scored**, never guessed. If you see one, a [bug report](https://github.com/MrAnderson-101/exile-advisor/issues/new/choose) with the copied item text (Ctrl+C, then paste) helps fix it for everyone.
@@ -77,8 +87,8 @@ Support for languages other than English is **new and experimental**:
 
 ## Loot filter
 Pick the base filter on the *Loot filter* tab:
-- **NeverSink's PoE2 filter** (default): downloaded from its official GitHub on first use and checked for updates daily, with strictness picked for your level (Regular → Semi-Strict → Strict).
-- **Any filter you already use**, such as Cyberion's or Pecham's from the PoE forums, or your own: put the `.filter` file in `Documents\My Games\Path of Exile 2` and it appears in the list. Exile Advisor never downloads or redistributes these; it only layers your build's rules on top, on your PC.
+- **NeverSink's filter** for the game you're playing (default): downloaded from its official GitHub on first use and checked for updates daily, with strictness picked for your level (Regular → Semi-Strict → Strict).
+- **Any filter you already use**, such as Cyberion's or Pecham's from the PoE forums, or your own: put the `.filter` file in `Documents\My Games\Path of Exile 2` (PoE1: `Documents\My Games\Path of Exile`) and it appears in the list. Exile Advisor never downloads or redistributes these; it only layers your build's rules on top, on your PC.
 
 On top of the base, in your choice of highlight colours (Exile Magenta, Ember Gold or Frost Cyan):
 1. Chase tier: top-tier rares on your exact bases (beam, star, sound).
@@ -102,14 +112,14 @@ No. Exile Advisor uses the open-source [`keyboard`](https://github.com/boppreh/k
 
 ### What it reads
 - **The clipboard:** once, right after you press Ctrl+C on an item (the game copies the item's text; the tool reads it). Never on a timer.
-- **The game's log** (`Path of Exile 2\logs\Client.txt`): your level, class, current area, area level and deaths. Only new lines, every few seconds. Settings can limit it to hotkey presses.
+- **The game's log** (`Path of Exile 2\logs\Client.txt`, or `Path of Exile\logs\Client.txt` for PoE1): your level, class, current area, area level and deaths. Only new lines, every few seconds. Settings can limit it to hotkey presses.
 - **Its own files** in `%APPDATA%\ExileAdvisor\`.
 
 It never reads the game's memory, never takes screenshots or reads the screen, and never reads other programs or your other files.
 
 ### What it writes
-- `%APPDATA%\ExileAdvisor\`: your captured gear (`build.json`), settings, themes, daily backups, the downloaded NeverSink filter, and two text files you can open any time: `error.log` (crash details) and `unknown_mods.txt` (item lines it couldn't read).
-- `Documents\My Games\Path of Exile 2\ExileAdvisor.filter`: its own loot filter, which you choose in the game's options.
+- `%APPDATA%\ExileAdvisor\`: your captured gear (`build.json`; PoE1: `build_poe1.json`), settings, themes, daily backups, the downloaded NeverSink filter, and two text files you can open any time: `error.log` (crash details) and `unknown_mods.txt` (item lines it couldn't read).
+- `Documents\My Games\Path of Exile 2\ExileAdvisor.filter` (PoE1: `Documents\My Games\Path of Exile\ExileAdvisor.filter`): its own loot filter, which you choose in the game's options.
 - Only if you ask in Settings: a Windows start-up shortcut and a desktop shortcut.
 
 It never changes game files or the game's settings.
@@ -188,7 +198,7 @@ No auto-equip, auto-buy, auto-pickup or auto-click, ever. Extra hotkeys (Ctrl+Sh
 Your data lives in `%APPDATA%\ExileAdvisor\` (gear, settings, logs).
 
 ## Credits
-Loot filter base: **NeverSink's PoE2 filter**, MIT licence, (c) NeverSink. https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2 (its licence is saved next to it as `NeverSink-LICENSE.txt`).
+Loot filter base: **NeverSink's filters**, MIT licence, (c) NeverSink. PoE2: https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2, PoE1: https://github.com/NeverSinkDev/NeverSink-Filter (its licence is saved next to it as `NeverSink-LICENSE.txt`).
 Game-language tables (`assets/i18n`) are built by `tools/build_translations.py` from **Exiled Exchange 2**'s data (MIT, https://github.com/Kvan7/Exiled-Exchange-2) and **RePoE** (MIT, https://github.com/repoe-fork). Their licences are in `assets/i18n`.
 Frame art is cut from the project's own frame template by `tools/extract_frame_art.py`. See THIRD_PARTY_NOTICES.md.
 

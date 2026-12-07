@@ -374,14 +374,15 @@ check("quiver with a bow still compared", g.offhand_clash(_bb.slots["Weapon 2"],
 #     edge strip that's a see-through line the whole height of the window)
 try:
     from PIL import Image as _Im
-    _adir = os.path.join(os.path.dirname(HERE), "assets")
+    _adir = os.path.join(os.path.dirname(HERE), "assets", "frames")
     import numpy as _np
     _holes = []
-    for _f in os.listdir(_adir):
-        if _f.endswith(".png"):
-            _px = _np.array(_Im.open(os.path.join(_adir, _f)).convert("RGBA"))
-            if ((_px[..., :3] == (3, 2, 1)).all(-1) & (_px[..., 3] > 0)).any():
-                _holes.append(_f)
+    for _st in os.listdir(_adir):
+        for _f in os.listdir(os.path.join(_adir, _st)):
+            if _f.endswith(".png"):
+                _px = _np.array(_Im.open(os.path.join(_adir, _st, _f)).convert("RGBA"))
+                if ((_px[..., :3] == (3, 2, 1)).all(-1) & (_px[..., 3] > 0)).any():
+                    _holes.append(f"{_st}/{_f}")
     check("frame art has no see-through-coloured pixels", not _holes, _holes)
 except ImportError:
     pass
@@ -558,6 +559,63 @@ _cb.slots["Flask 1"] = _flask(300, 3)
 check("flask: more recovery is better", e.evaluate(_flask(400, 3), _cb).label == "UPGRADE")
 check("flask: less recovery is worse", e.evaluate(_flask(200, 3), _cb).label == "DOWNGRADE")
 check("flask: same flask is about the same", e.evaluate(_flask(300, 3), _cb).label == "SIDEGRADE")
+
+# --- game select: PoE1 alongside PoE2
+import advisor_auto as _au  # noqa: E402
+import advisor_filter as _lf  # noqa: E402
+check("PoE1 log path is PoE1", _au.game_of_log(r"C:\Program Files (x86)\Steam\steamapps\common\Path of Exile\logs\Client.txt") == "poe1")
+check("PoE2 log path is PoE2", _au.game_of_log(r"D:\Games\Path of Exile 2\logs\Client.txt") == "poe2")
+check("unknown log path is neither", _au.game_of_log(r"C:\stuff\Client.txt") == "")
+check("PoE1 log search looks in PoE1 folders", all("Path of Exile 2" not in p for p in _au.candidate_log_paths("poe1")))
+_gd = tempfile.mkdtemp()
+_l1 = os.path.join(_gd, "Path of Exile", "logs", "Client.txt"); _l2 = os.path.join(_gd, "Path of Exile 2", "logs", "Client.txt")
+for _p, _t in ((_l1, 2000), (_l2, 1000)):
+    os.makedirs(os.path.dirname(_p)); open(_p, "w").write("x"); os.utime(_p, (_t, _t))
+_real_cands = _au.candidate_log_paths
+_au.candidate_log_paths = lambda g="poe2": []     # only the test's logs, not the real games on this PC
+check("auto-detect picks the game whose log was written last", _au.detect_game({"poe1": _l1, "poe2": _l2}) == "poe1")
+os.utime(_l2, (3000, 3000))
+check("...and follows you when you switch games", _au.detect_game({"poe1": _l1, "poe2": _l2}) == "poe2")
+_au.candidate_log_paths = _real_cands
+_lf.set_game("poe1")
+check("PoE1 NeverSink file names", _lf.neversink_filename("1-REGULAR") == "NeverSink's filter - 1-REGULAR.filter"
+      and _lf.is_neversink_file("NeverSink's filter - 3-STRICT.filter")
+      and not _lf.is_neversink_file("NeverSink's filter 2 - 3-STRICT.filter"))
+check("PoE1 NeverSink comes from his PoE1 repo", "NeverSink-Filter/" in _lf.REPO_ZIP and "PoE2" not in _lf.REPO_API)
+_r1 = _lf.build_rules(mike(32), {"style": "", "element": ""})
+check("PoE1 filter has no PoE2-only conditions", "UnidentifiedItemTier" not in _r1 and "Crossbows" not in _r1
+      and not _lf.validate(_r1))
+_lf.set_game("poe2")
+check("back to PoE2 file names", _lf.neversink_filename("1-REGULAR") == "NeverSink's filter 2 - 1-REGULAR.filter"
+      and "Crossbows" in _lf.FILTER_WEAPON_CLASSES)
+import advisor_coach as _co  # noqa: E402
+e.GAME = "poe1"
+_s1 = " ".join(t for k, t in _co.coach_steps(mike(32)))
+check("PoE1 coach doesn't mention runes, charms or Spirit", not any(w in _s1 for w in ("Rune", "charm", "Spirit")), _s1)
+check("PoE1 doesn't run PoE2's translations", e.parse_game_item("Класс предмета: Луки\nРедкость: Редкий\nX\nY") is None)
+e.GAME = "poe2"
+try:
+    import exile_advisor as _ea
+    _st = {"log_path": "old.txt", "base_filter": "mine", "theme": "Grim Iron"}
+    _ea.split_game_settings(_st, "poe2")
+    check("old settings become PoE2's", _st["per_game"]["poe2"]["log_path"] == "old.txt" and _st["log_path"] == "old.txt")
+    _ea.keep_game_settings(_st, "poe2"); _ea.split_game_settings(_st, "poe1")
+    check("PoE1 starts clean, shared settings stay", "log_path" in _st and _st["log_path"] == ""
+          and _st["base_filter"] == "" and _st["theme"] == "Grim Iron")
+    _st["log_path"] = "poe1.txt"; _ea.keep_game_settings(_st, "poe1"); _ea.split_game_settings(_st, "poe2")
+    check("each game keeps its own log and filter", _st["log_path"] == "old.txt" and _st["base_filter"] == "mine"
+          and _st["per_game"]["poe1"]["log_path"] == "poe1.txt")
+    for _g in ("poe2", "poe1"):
+        _ea.set_game(_g)
+        check(f"{_g}: frame art folder is complete", all(os.path.exists(os.path.join(_ea.FRAME_DIR, n)) for n in _ea.ART_FILES)
+              and _ea.FRAME_DIR.endswith(_g))
+    _ea.set_game("poe1")
+    check("PoE1 gear saves separately", _ea.BUILD_PATH.endswith("build_poe1.json") and _ea.GAME_DIR.endswith("Path of Exile"))
+    _ea.set_game("poe2", "bronze")
+    check("classic bronze frame still there", _ea.FRAME_DIR.endswith("bronze") and _ea.BUILD_PATH.endswith("build.json"))
+    _ea.set_game("poe2"); e.GAME = "poe2"
+except ImportError:
+    pass
 
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

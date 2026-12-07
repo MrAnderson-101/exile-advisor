@@ -1,7 +1,8 @@
 """
 Exile Advisor - loot filter suite.
 
-Base: NeverSink's PoE2 filter (MIT licence, github.com/NeverSinkDev/NeverSink-Filter-for-PoE2),
+Base: NeverSink's filter for the game in use (MIT licence: github.com/NeverSinkDev/NeverSink-Filter-for-PoE2,
+and github.com/NeverSinkDev/NeverSink-Filter for PoE1),
 downloaded on request from its official GitHub. On top of it go Exile Advisor's build rules:
 tiered highlights for gear that fits YOUR character, in a choice of colour themes, and
 (optional) hiding white/blue gear your build can't use. First matching rule wins in PoE
@@ -20,12 +21,48 @@ import zipfile
 import advisor_engine as eng
 
 REPO_ZIP = "https://codeload.github.com/NeverSinkDev/NeverSink-Filter-for-PoE2/zip/refs/heads/main"
+REPO_API = "https://api.github.com/repos/NeverSinkDev/NeverSink-Filter-for-PoE2/commits?per_page=1"
+NS_PREFIX = "NeverSink's filter 2"       # PoE1's files are "NeverSink's filter - ...", PoE2's "NeverSink's filter 2 - ..."
+GAME = "poe2"
 STRICTNESS = ["0-SOFT", "1-REGULAR", "2-SEMI-STRICT", "3-STRICT", "4-VERY-STRICT", "5-UBER-STRICT",
               "6-UBER-PLUS-STRICT"]
 STRICT_LABELS = {"Auto (by my level)": None, "Soft": "0-SOFT", "Regular": "1-REGULAR",
                  "Semi-Strict": "2-SEMI-STRICT", "Strict": "3-STRICT", "Very Strict": "4-VERY-STRICT",
                  "Uber Strict": "5-UBER-STRICT", "Uber+ Strict": "6-UBER-PLUS-STRICT"}
-STYLES = ["Default", "Darkmode", "Cobalt", "Aura", "Zen", "Vaal", "Mythic"]
+STYLES_POE2 = ["Default", "Darkmode", "Cobalt", "Aura", "Zen", "Vaal", "Mythic"]
+STYLES_POE1 = ["Default", "Abyss", "Alloy", "Azurite", "Cobalt", "Crimson", "Gaia", "Lunaris", "Necros",
+               "Purple", "Tabula Rasa", "Vaal", "Velvet"]
+STYLES = list(STYLES_POE2)
+
+
+def set_game(game: str):
+    """Point the filter maker at NeverSink's PoE1 filter (NeverSinkDev/NeverSink-Filter) or his PoE2 one."""
+    global REPO_ZIP, REPO_API, NS_PREFIX, GAME
+    GAME = "poe1" if game == "poe1" else "poe2"
+    if GAME == "poe1":
+        REPO_ZIP = "https://codeload.github.com/NeverSinkDev/NeverSink-Filter/zip/refs/heads/master"
+        REPO_API = "https://api.github.com/repos/NeverSinkDev/NeverSink-Filter/commits?per_page=1"
+        NS_PREFIX = "NeverSink's filter"
+        STYLES[:] = STYLES_POE1
+        _swap(FILTER_WEAPON_CLASSES, FILTER_WEAPON_CLASSES_POE1)
+        _swap(FILTER_OFFHAND_CLASSES, FILTER_OFFHAND_CLASSES_POE1)
+    else:
+        REPO_ZIP = "https://codeload.github.com/NeverSinkDev/NeverSink-Filter-for-PoE2/zip/refs/heads/main"
+        REPO_API = "https://api.github.com/repos/NeverSinkDev/NeverSink-Filter-for-PoE2/commits?per_page=1"
+        NS_PREFIX = "NeverSink's filter 2"
+        STYLES[:] = STYLES_POE2
+        _swap(FILTER_WEAPON_CLASSES, FILTER_WEAPON_CLASSES_POE2)
+        _swap(FILTER_OFFHAND_CLASSES, FILTER_OFFHAND_CLASSES_POE2)
+
+
+def _swap(target: set, new: set):
+    target.clear()
+    target.update(new)
+
+
+def is_neversink_file(name: str) -> bool:
+    """One of NeverSink's filters for the game in use (PoE1's and PoE2's names differ by the '2')."""
+    return name.startswith(NS_PREFIX + " - ") and name.endswith(".filter")
 
 # Build-rule colour themes: (text, border, background, beam colour, icon colour) per tier
 THEMES = {
@@ -61,12 +98,12 @@ def auto_strictness(level: int) -> str:
 
 def neversink_filename(strict: str, style: str = "Default") -> str:
     if style == "Default":
-        return f"NeverSink's filter 2 - {strict}.filter"
-    return f"NeverSink's filter 2 - {strict} ({style.lower()}) .filter"
+        return f"{NS_PREFIX} - {strict}.filter"
+    return f"{NS_PREFIX} - {strict} ({style.lower()}) .filter"
 
 
 def download_neversink(dest_dir: str, timeout: int = 60) -> list[str]:
-    """Fetch NeverSink's latest PoE2 filters from GitHub and save every strictness/style.
+    """Fetch NeverSink's latest filters for the game in use from GitHub and save every strictness/style.
     Returns the saved file names."""
     req = urllib.request.Request(REPO_ZIP, headers={"User-Agent": "ExileAdvisor/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -84,7 +121,7 @@ def download_neversink(dest_dir: str, timeout: int = 60) -> list[str]:
             pass
         for name in z.namelist():
             base = name.rsplit("/", 1)[-1]
-            if base.endswith(".filter") and base.startswith("NeverSink's filter 2"):
+            if is_neversink_file(base):
                 with open(os.path.join(dest_dir, base), "wb") as f:
                     f.write(z.read(name))
                 saved.append(base)
@@ -93,8 +130,6 @@ def download_neversink(dest_dir: str, timeout: int = 60) -> list[str]:
                     f.write(z.read(name))
     return saved
 
-
-REPO_API = "https://api.github.com/repos/NeverSinkDev/NeverSink-Filter-for-PoE2/commits?per_page=1"
 
 
 def latest_neversink_sha(timeout: int = 15) -> str:
@@ -141,9 +176,15 @@ def _style(tier, theme, size, sound_on, sound_id=None, icon_size=None, shape="St
 _DEF_COND = {"Armour": "BaseArmour", "Evasion Rating": "BaseEvasion", "Energy Shield": "BaseEnergyShield"}
 ARMOUR_SLOT_CLASSES = ["Body Armours", "Boots", "Gloves", "Helmets"]
 # Only class names the game's filter system is known to accept (as used by NeverSink's current filter).
-FILTER_WEAPON_CLASSES = {"Bows", "Crossbows", "One Hand Maces", "Quarterstaves", "Sceptres", "Spears", "Staves",
-                         "Talismans", "Two Hand Maces", "Wands"}
-FILTER_OFFHAND_CLASSES = {"Quivers", "Shields", "Bucklers", "Foci"}
+FILTER_WEAPON_CLASSES_POE2 = {"Bows", "Crossbows", "One Hand Maces", "Quarterstaves", "Sceptres", "Spears", "Staves",
+                              "Talismans", "Two Hand Maces", "Wands"}
+FILTER_OFFHAND_CLASSES_POE2 = {"Quivers", "Shields", "Bucklers", "Foci"}
+FILTER_WEAPON_CLASSES_POE1 = {"Bows", "Claws", "Daggers", "Rune Daggers", "One Hand Axes", "One Hand Maces",
+                              "One Hand Swords", "Thrusting One Hand Swords", "Sceptres", "Staves", "Warstaves",
+                              "Two Hand Axes", "Two Hand Maces", "Two Hand Swords", "Wands"}
+FILTER_OFFHAND_CLASSES_POE1 = {"Quivers", "Shields"}
+FILTER_WEAPON_CLASSES = set(FILTER_WEAPON_CLASSES_POE2)
+FILTER_OFFHAND_CLASSES = set(FILTER_OFFHAND_CLASSES_POE2)
 
 
 def my_defence_types(build) -> list[str]:
@@ -160,6 +201,8 @@ def my_defence_types(build) -> list[str]:
 def build_rules(build, profile: dict, theme="Exile Magenta", sounds=True, hide_offbuild=True,
                 use_unid_tier=True) -> str:
     q = lambda xs: " ".join(f'"{x}"' for x in xs)  # noqa: E731
+    if GAME == "poe1":
+        use_unid_tier = False         # UnidentifiedItemTier is PoE2-only: PoE1 would refuse the whole filter
     bases = sorted({eng._TIER_PREFIX.sub("", it.base).strip() for s, it in build.slots.items()
                     if it.base and (it.rarity or "").lower() in ("rare", "normal")
                     and not s.startswith(("Flask", "Charm"))})
@@ -220,7 +263,8 @@ def build_rules(build, profile: dict, theme="Exile Magenta", sounds=True, hide_o
 
 def write_filter(out_path: str, build, profile: dict, base_text: str, base_name: str, **opts) -> str:
     header = (f"# Base filter: {base_name or 'none'}\n"
-              "# NeverSink's PoE2 filter is MIT licensed: github.com/NeverSinkDev/NeverSink-Filter-for-PoE2\n")
+              + ("# NeverSink's filter is MIT licensed: github.com/NeverSinkDev/NeverSink-Filter\n" if GAME == "poe1" else
+                 "# NeverSink's PoE2 filter is MIT licensed: github.com/NeverSinkDev/NeverSink-Filter-for-PoE2\n"))
     text = header + build_rules(build, profile, **opts) + "\n" + (base_text or "")
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(text)
