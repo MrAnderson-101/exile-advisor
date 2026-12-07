@@ -11,7 +11,7 @@ are filled in from the official information after launch rather than guessed now
 You can add or fix cards yourself without touching code: put a bosses.json in the Exile Advisor
 data folder (Settings -> Open my data folder). Same fields as below; a card with the same boss name
 replaces the built-in one.
-    [{"area": "Some Area", "name": "Some Boss", "act": 1,
+    [{"area": "Some Area", "name": "Some Boss", "act": 1, "damage": ["fire"], "weak": ["cold"],
       "watch": ["The big slam: move out of the circle"],
       "bring": ["Fire resistance"], "wiki": ""}]
 """
@@ -23,14 +23,28 @@ import urllib.parse
 
 WIKI = "https://www.poe2wiki.net/wiki/"
 
-# Filled in on 1.0 patch week from official information.
-BOSSES: list[dict] = []
+# Cards are checked against community guides and updated on 1.0 patch week, when the campaign changes.
+# "damage": elements it hits with (the readiness check compares your resistances); "weak": its weakness.
+BOSSES: list[dict] = [
+    {"area": ["Dreadnought Vanguard", "Dreadnought"], "name": "Jamanra, the Abomination", "act": 2,
+     "damage": ["fire", "lightning"], "weak": ["cold"],
+     "watch": ["Sandstorm (phase 1): stand behind Asala",
+               "Lightning pillars: move out the moment they appear",
+               "Lots of health: be patient, don't trade hits",
+               "Last quarter of his health is the busiest: save flasks for it"],
+     "bring": ["Fire and lightning resistance", "Charged charms"]},
+]
 
 
 def _clean(c: dict) -> dict | None:
     if not isinstance(c, dict) or not c.get("area") or not c.get("name"):
         return None
-    return {"area": str(c["area"]).strip(), "name": str(c["name"]).strip(), "act": c.get("act"),
+    areas = c["area"] if isinstance(c["area"], list) else [c["area"]]
+    return {"area": [str(a).strip() for a in areas if str(a).strip()], "name": str(c["name"]).strip(),
+            "act": c.get("act"),
+            "damage": [str(x).lower() for x in c.get("damage", []) if str(x).lower() in
+                       ("fire", "cold", "lightning", "chaos", "physical")],
+            "weak": [str(x).lower() for x in c.get("weak", [])],
             "watch": [str(x) for x in c.get("watch", [])][:4],
             "bring": [str(x) for x in c.get("bring", [])][:3],
             "wiki": str(c.get("wiki") or "")}
@@ -57,7 +71,7 @@ def load(data_dir: str = "") -> list:
 
 def for_area(cards: list, area: str) -> list:
     a = (area or "").strip().lower()
-    return [c for c in cards if c["area"].lower() == a] if a else []
+    return [c for c in cards if a in (x.lower() for x in c["area"])] if a else []
 
 
 def wiki_url(card: dict) -> str:

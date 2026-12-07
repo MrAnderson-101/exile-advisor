@@ -100,7 +100,8 @@ v = g.evaluate(e.parse_game_item(arm), b)
 check("armour family warning (hybrid: none)", True)
 flask = "Item Class: Life Flasks\nRarity: Magic\nX Flask\n--------\nItem Level: 20\n--------\n55% increased Amount Recovered\n"
 v = g.evaluate(e.parse_game_item(flask), b)
-check("flask not scored", v.label == "INFO" and "aren't scored" in v.headline and not v.tag, (v.headline, v.tag))
+check("flask with nothing to compare: info only", v.label == "INFO" and "nothing to compare" in v.headline and not v.tag,
+      (v.headline, v.tag))
 v = g.evaluate(unid, b)
 check("unid info", v.label == "INFO" and v.tag in ("IDENTIFY", "DISENCHANT"), (v.label, v.tag))
 uq = ("Item Class: Rings\nRarity: Unique\nOdd Ring\nIron Ring\n--------\nItem Level: 20\n--------\n+5 to all Attributes\n"
@@ -218,14 +219,14 @@ _ss.on_check("UPGRADE", 12.0, "Grim Track"); _ss.on_check("SIDEGRADE", 0, "x"); 
 _sum = "\n".join(_ss.summary(now=3720))
 check("session summary", all(t in _sum for t in ["1h 02m", "+3 this session", "Areas visited: 2", "Deaths: 2",
                                                    "Upgrades found: 2", "Doom Loop"]), _sum)
-check("no built-in boss cards before 1.0", _bo.load() == [])
+check("built-in boss cards load", all(c["damage"] for c in _bo.load()) and len(_bo.load()) >= 1)
 with open(os.path.join(_d, "bosses.json"), "w") as f:
     _json.dump([{"area": "The Grelwood", "name": "The Rust King", "act": 1, "watch": ["slam"], "bring": ["Fire res"]},
                 {"name": "broken"}], f)
 _cards = _bo.load(_d)
-check("user boss cards load, bad ones skipped", len(_cards) == 1)
+check("user boss cards load, bad ones skipped", len(_cards) == len(_bo.load()) + 1)
 check("boss for area (case-insensitive)", _bo.for_area(_cards, "the grelwood")[0]["name"] == "The Rust King")
-check("wiki link built", _bo.wiki_url(_cards[0]).endswith("/The_Rust_King"))
+check("wiki link built", _bo.wiki_url(_bo.for_area(_cards, "the grelwood")[0]).endswith("/The_Rust_King"))
 
 # --- updates (advisor_update): version order, release parsing, zip safety, install + rollback
 import zipfile as _zf, hashlib as _hl, shutil as _sh
@@ -458,6 +459,105 @@ for _l in i18n.LANG_FILES:
     _t = i18n._load(_l)
     check(f"{_l} table loads with requirements, labels and stats",
           _t["_req"] is not None and len(_t["labels"]) > 20 and len(_t["stats"]) > 4000 and len(_t["names"]) > 2000)
+
+# --- coach: next steps, boss readiness, charms and flasks
+import advisor_coach as coach  # noqa: E402
+import advisor_bosses as bosses_mod  # noqa: E402
+
+_cards = bosses_mod.load("")
+check("Jamanra card found by log area name", bool(bosses_mod.for_area(_cards, "Dreadnought Vanguard")))
+check("Jamanra card found by the short area name", bool(bosses_mod.for_area(_cards, "dreadnought")))
+_jam = bosses_mod.for_area(_cards, "Dreadnought Vanguard")[0]
+check("boss card keeps damage types", _jam["damage"] == ["fire", "lightning"], _jam["damage"])
+check("an old-style card (area as text) still loads", bosses_mod._clean({"area": "X", "name": "Y"})["area"] == ["X"])
+
+_cb = mike(32)
+e.set_manual_stats(_cb, None, {"fire_res": 75, "cold_res": 30, "lightning_res": 41, "chaos_res": 0}, None)
+_ready = coach.boss_readiness(_cb, _jam)
+check("readiness: capped fire is fine", any(ok and "Fire" in t and "capped" in t for ok, t in _ready), _ready)
+check("readiness: 41% lightning is flagged", any((not ok) and "Lightning" in t for ok, t in _ready), _ready)
+check("readiness: mentions the weakness", any("Weak to cold" in t for ok, t in _ready), _ready)
+
+_cb.player_stats["UnspentPoints"] = 4
+_cb.player_stats["SpareSpirit"] = 32
+_steps = coach.coach_steps(_cb, _jam)
+_txt = " ".join(t for k, t in _steps)
+check("coach: lightning gap comes first in a lightning fight", "Lightning" in _steps[0][1], _steps)
+check("coach: unspent passive points", "4 unspent passive points" in _txt, _steps)
+check("coach: spare Spirit", "32 Spirit unused" in _txt, _steps)
+check("coach: no step for capped fire", not any("Fire resistance is" in t for k, t in _steps), _steps)
+check("coach: cold isn't pushed before a fire/lightning boss", not any("Cold resistance is" in t for k, t in _steps), _steps)
+check("coach: cold still flagged with no boss ahead", any("Cold resistance is" in t for k, t in coach.coach_steps(_cb)),
+      coach.coach_steps(_cb))
+check("coach: belt charm slots read", coach.charm_slots(_cb) == 1, coach.charm_slots(_cb))
+
+# a Sapphire ring when cold is fine and lightning is short -> suggest a Topaz
+_sr = e.parse_game_item("""Item Class: Rings
+Rarity: Magic
+Sapphire Ring
+--------
+Requires: Level 12
+--------
+Item Level: 20
+--------
++21% to Cold Resistance (implicit)
+--------
+Adds 3 to 5 Physical Damage to Attacks""")
+_cb.slots["Ring 1"] = _sr
+e.set_manual_stats(_cb, None, {"fire_res": 75, "cold_res": 70, "lightning_res": 41}, None)
+_cb.player_stats.pop("UnspentPoints"); _cb.player_stats.pop("SpareSpirit")
+check("coach: Sapphire -> Topaz ring tip", any("Topaz Ring" in t and "Sapphire Ring" in t
+                                                for k, t in coach.coach_steps(_cb, _jam, limit=8)),
+      coach.coach_steps(_cb, _jam, limit=8))
+
+def _charm(extra, lasts="4", per="40", mx="80"):
+    return e.parse_game_item(f"""Item Class: Charms
+Rarity: Magic
+Ruby Charm
+--------
+Lasts {lasts} Seconds
+Consumes {per} of {mx} Charges on use
+Currently has 0 Charges
++25% to Fire Resistance
+--------
+Requires: Level 20
+--------
+Item Level: 30
+--------
+Used when you take Fire damage from a Hit
+--------
+{extra}""")
+_c_old = _charm("10% increased Duration", lasts="4.4")
+_cb.slots["Charm 1"] = _c_old
+_c_new = _charm("30% increased Charges gained")
+_v = e.evaluate(_c_new, _cb)
+check("charm: faster refill beats a little duration", _v.label == "UPGRADE", (_v.label, _v.gains, _v.losses))
+check("charm: lists both sides", _v.gains and _v.losses, (_v.gains, _v.losses))
+_v2 = e.evaluate(_charm("", per="40", mx="120"), _cb)
+check("charm: more stored uses is better", _v2.label == "UPGRADE", (_v2.label, _v2.gains, _v2.losses))
+_topaz = e.parse_game_item(_charm("").raw.replace("Ruby Charm", "Topaz Charm"))
+_v3 = e.evaluate(_topaz, _cb)
+check("charm: different charm says what it's for", "different charm" in _v3.headline and
+      any("lightning" in w for w in _v3.warnings), (_v3.headline, _v3.warnings))
+
+def _flask(rec, over, per="10", mx="60", extra=""):
+    return e.parse_game_item(f"""Item Class: Life Flasks
+Rarity: Magic
+Medium Life Flask
+--------
+Recovers {rec} Life over {over} Seconds
+Consumes {per} of {mx} Charges on use
+Currently has 60 Charges
+--------
+Requires: Level 15
+--------
+Item Level: 20
+--------
+{extra}""")
+_cb.slots["Flask 1"] = _flask(300, 3)
+check("flask: more recovery is better", e.evaluate(_flask(400, 3), _cb).label == "UPGRADE")
+check("flask: less recovery is worse", e.evaluate(_flask(200, 3), _cb).label == "DOWNGRADE")
+check("flask: same flask is about the same", e.evaluate(_flask(300, 3), _cb).label == "SIDEGRADE")
 
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

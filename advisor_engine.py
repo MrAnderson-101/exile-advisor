@@ -657,6 +657,13 @@ def evaluate(it: Item, build: Build | None) -> Verdict:
     if not slots:
         return Verdict("INFO", f"{it.item_class}: not a gear slot I compare", None, [], [], [])
     if it.item_class in ("Life Flasks", "Mana Flasks", "Charms"):
+        try:
+            import advisor_coach            # like-for-like charm and flask comparison
+            v = advisor_coach.compare_charm_flask(it, build)
+            if v:
+                return v
+        except Exception:
+            pass
         return Verdict("INFO", "Flasks and charms aren't scored", None, [], [],
                        ["Pick these by what they do: bigger recovery, or a charm for what keeps killing you."])
     new_sc = score_item(it, build.weights)

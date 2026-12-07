@@ -32,6 +32,7 @@ import advisor_themes as th  # noqa: E402
 import advisor_bosses as bosses  # noqa: E402
 import advisor_update as upd  # noqa: E402
 import advisor_i18n as i18n  # noqa: E402
+import advisor_coach as coach  # noqa: E402
 
 try:
     import keyboard  # passive global hotkey listener (never sends keys)
@@ -75,7 +76,7 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.9.0-beta"
+VERSION = "1.10.0-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
@@ -982,7 +983,8 @@ class QuickMenu:
     """Ctrl+Shift+E: a small clickable menu at the mouse. Clicking never sends anything to the game, and
     the menu doesn't take focus, so the game keeps your keyboard."""
 
-    ITEMS = [("goals", "Gear goals", "what to look for next"),
+    ITEMS = [("coach", "What do I do now?", "your next steps, best first"),
+             ("goals", "Gear goals", "what to look for next"),
              ("panel", "Full breakdown", "last item checked, in detail"),
              ("hideall", "Hide / show overlays", "clean screen for a fight"),
              ("move", "Move overlays", "drag them, open the menu again to save"),
@@ -1133,6 +1135,8 @@ class QuickMenu:
             return
         if act == "goals":
             a.goals.toggle(a.build)
+        elif act == "coach":
+            a.show_coach()
         elif act == "session":
             a.show_session()
         elif act == "update":
@@ -1956,6 +1960,11 @@ class App:
 
     def show_boss_card(self, c):
         lines = []
+        ready = coach.boss_readiness(self.build, c) if self.build and self.build.slots else []
+        if ready:
+            for ok, t in ready:
+                lines.append((("✔ " if ok else "⚠ ") + t, UP if ok else WARN, not ok))
+            lines.append("---")
         for w_ in c["watch"]:
             lines.append(("◆ " + w_, TEXT))
         if c["bring"]:
@@ -1964,6 +1973,29 @@ class App:
         sub = f"Act {c['act']} boss" if c.get("act") else "Boss"
         self.card.show(c["name"], lines, sub=sub, secs=max(14, int(self.settings.get("overlay_seconds", 8)) + 6),
                        link=("Full fight on the wiki", bosses.wiki_url(c)))
+
+    def _here_card(self):
+        here = bosses.for_area(self.boss_cards, self.area)
+        return here[0] if here else None
+
+    def show_coach(self):
+        """'What do I do now?': your next steps, best first."""
+        card = self._here_card()
+        steps = coach.coach_steps(self.build, card)
+        lines = []
+        if card:
+            lines.append((f"Next boss: {card['name']}", GOLD, True))
+            for ok, t in coach.boss_readiness(self.build, card):
+                lines.append((("✔ " if ok else "⚠ ") + t, UP if ok else WARN))
+            lines.append("---")
+            steps = [s_ for s_ in steps if not s_[1].startswith("Your weapon is from")]   # already said above
+        if not steps:
+            lines.append(("Nothing urgent: you're in good shape. Keep checking vendors as you level.", UP))
+        for i, (kind, t) in enumerate(steps, 1):
+            lines.append((f"{i}. {t}", WARN if kind == "fix" else TEXT, kind == "fix" and i == 1))
+        lines.append("---")
+        lines.append(("Unspent passive points and spare Spirit: type them on My gear → Advanced.", DIM))
+        self.card.show("What to do next", lines, sub=self.char_name or "", secs=30)
 
     def show_session(self):
         lines = [(t, GOLD if i == 0 else TEXT, i == 0) for i, t in enumerate(self.session.summary())]
@@ -2198,6 +2230,15 @@ class App:
             var = tk.StringVar(value=v)
             ttk.Entry(st, textvariable=var, width=8).grid(row=1, column=i, padx=4, sticky="w")
             self.stat_vars[key] = var
+        extra = [("Unspent passive points", "unspent", val("UnspentPoints")),
+                 ("Spare Spirit (top of Skills)", "spirit", val("SpareSpirit"))]
+        for i, (lab, key, v) in enumerate(extra):
+            ttk.Label(st, text=lab).grid(row=2, column=i * 2, columnspan=2, padx=4, pady=(6, 0), sticky="w")
+            var = tk.StringVar(value=v)
+            ttk.Entry(st, textvariable=var, width=8).grid(row=3, column=i * 2, padx=4, sticky="w")
+            self.stat_vars[key] = var
+        ttk.Label(st, text="These power 'What do I do now?' (Ctrl+Shift+E).", style="Dim.TLabel").grid(
+            row=3, column=4, columnspan=4, sticky="w")
         ttk.Button(st, text="Save stats", command=self._save_stats).grid(row=1, column=len(fields), padx=8)
 
         # PoB import, kept for guide builds
@@ -3901,9 +3942,10 @@ class App:
                      bg=BG2, fg=TEXT, font=(F, 10), wraplength=wl, justify="left").pack(anchor="w")
             return
         G = guide.slot_goals(b)
-        for a in G["alerts"][:2]:
-            tk.Label(card.body, text="⚠  " + a, bg=BG2, fg=WARN, font=(F, 10, "bold"), wraplength=wl,
-                     justify="left").pack(anchor="w", pady=1)
+        for kind, a in coach.coach_steps(b, self._here_card(), limit=3):
+            tk.Label(card.body, text=("⚠  " if kind == "fix" else "◆  ") + a, bg=BG2,
+                     fg=WARN if kind == "fix" else TEXT, font=(F, 10, "bold" if kind == "fix" else "normal"),
+                     wraplength=wl, justify="left").pack(anchor="w", pady=1)
         for d in G["slots"][:5]:
             r = tk.Frame(card.body, bg=BG2); r.pack(fill="x", pady=(3, 0))
             tk.Label(r, text=("★ " if d["priority"] <= 2 else "◆ ") + d["slot"], bg=BG2,
@@ -3935,6 +3977,12 @@ class App:
         eng.set_manual_stats(b, num("level"),
                              {k: num(k) for k in ("fire_res", "cold_res", "lightning_res", "chaos_res")},
                              {k: num(k) for k in ("str", "dex", "int")})
+        for key, pob in (("unspent", "UnspentPoints"), ("spirit", "SpareSpirit")):
+            v = num(key)
+            if v is None:
+                b.player_stats.pop(pob, None)
+            else:
+                b.player_stats[pob] = v
         if num("level"):
             b.profile = {**(b.profile or {"auto": True}), "level_source": "entered"}
         b.name = f"My character lvl {b.level}"
@@ -4008,9 +4056,9 @@ class App:
         t.insert("end", "\nBosses\n", "title")
         if self.boss_cards:
             t.insert("end", "A card like this pops up when you enter the boss's area (Settings can turn it off).\n", "dim")
-            for c in sorted(self.boss_cards, key=lambda c: (c.get("act") or 99, c["area"])):
+            for c in sorted(self.boss_cards, key=lambda c: (c.get("act") or 99, c["area"][0])):
                 t.insert("end", c["name"] + "\n", "h")
-                t.insert("end", (f"Act {c['act']}  ·  " if c.get("act") else "") + c["area"] + "\n", "dim")
+                t.insert("end", (f"Act {c['act']}  ·  " if c.get("act") else "") + c["area"][0] + "\n", "dim")
                 for w_ in c["watch"]:
                     t.insert("end", "◆  " + w_ + "\n", "b")
                 if c["bring"]:

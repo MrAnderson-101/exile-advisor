@@ -45,8 +45,10 @@ Needs: Windows 10 or 11, and PoE2 running on that PC (Steam or standalone). Cons
 | Put something on, then **Ctrl+Alt+C** it | Saved as what you're wearing. Undo with Ctrl+Shift+Z or the *My gear* tab |
 | **Drag any window** | Panels, the item popup and the quick menu: grab anywhere and move. Panels remember where you put them |
 | **Ctrl+Shift+Space** | Full breakdown: why, resistances after the swap, best finds in this area, recent checks |
-| **Ctrl+Shift+E** | Quick menu at your mouse: Gear goals, Full breakdown, Boss card, Hide/show overlays, Vendor search, Update loot filter, Undo, This session, Cosmetics, Exile Advisor window |
-| **Boss cards and death hints** | Enter a boss's area and a short card shows what to watch for and what to bring (cards arrive with the 1.0 update). Three deaths in one area brings a tip |
+| **Ctrl+Shift+E → What do I do now?** | Your few most important next steps, best first: resistance gaps (the next boss's elements first), unspent passive points, unused Spirit, an old weapon, ring bases working against you, empty charm slots |
+| **Ctrl+C a charm or flask** | Compared with yours of the same kind: uses before it's empty, refill speed, duration, recovery. A different charm says what it guards against |
+| **Ctrl+Shift+E** | Quick menu at your mouse: What do I do now?, Gear goals, Full breakdown, Boss card, Hide/show overlays, Vendor search, Update loot filter, Undo, This session, Cosmetics, Exile Advisor window |
+| **Boss cards and death hints** | Enter a boss's area and a card checks you're ready (your resistances against what it hits with, an old weapon, its weakness), then what to watch for and what to bring. More bosses arrive with the 1.0 update. Three deaths in one area brings a tip |
 | **Ctrl+Shift+V**, or click the 🔍 line on Gear Goals | Copies a search that follows your Gear Goals (weakest resistances first, your weapon type if it's old, then what your weakest slots want). Ctrl+V it into a vendor's search box and matching items light up on every tab. The game's box holds about 50 characters, so the search uses short codes like `cold r` and `m li` |
 | **Ctrl+Shift+Z / Ctrl+Shift+F** | Undo last gear change / update loot filter |
 | **Home → Make my loot filter** | NeverSink's filter + your build's gear lit up in your colour theme |
@@ -54,7 +56,7 @@ Needs: Windows 10 or 11, and PoE2 running on that PC (Steam or standalone). Cons
 It works out by itself:
 - **Your build** (bow, spells, minions or melee; element; armour type) from the gear you wear.
 - **Your level, class and current area** from the game's own log file. If it isn't found: Home → *Find game log…* (`Path of Exile 2\logs\Client.txt`).
-- **Your resistances** from your gear (optional: type the character sheet numbers on *My gear → Advanced* for exact cap warnings).
+- **Your resistances** from your gear (optional: type the character sheet numbers on *My gear → Advanced* for exact ones; runes, charms and passives count there too. Add unspent passive points and spare Spirit there and *What do I do now?* uses them).
 
 ## What it judges well, and its limits
 - Weapons by real DPS; armour by its actual Armour/Evasion/Energy Shield; life, resistances, damage mods, crit, speed and more.

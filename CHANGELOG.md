@@ -4,6 +4,23 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.10.0-beta] - 2026-12-07
+
+### Added
+- **What do I do now?** (Ctrl+Shift+E): your few most important next steps, best first. Resistance gaps
+  (the next boss's elements first), unspent passive points, unused Spirit, an old weapon, a ring base that
+  gives a resistance you don't need (Sapphire → Topaz, say), and empty charm slots. Home's *Next up* card
+  shows the top three.
+- **Boss readiness:** a Boss Card now opens with a check of your resistances against what the boss hits
+  with, an old-weapon warning and the boss's weakness. First card: Jamanra, the Abomination (Act 2).
+- **Charms and flasks are compared** like for like: uses before it's empty, refill speed, duration and
+  recovery. A different charm tells you what it guards against.
+- *My gear → Advanced* takes unspent passive points and spare Spirit for the coach.
+
+### Changed
+- Boss cards can match more than one area name and list the elements a boss hits with (`damage`) and its
+  weakness (`weak`). Old `bosses.json` files still load.
+
 ## [1.9.0-beta] - 2026-12-05
 
 ### Added
