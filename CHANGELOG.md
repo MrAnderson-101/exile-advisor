@@ -4,6 +4,36 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.12.0-beta] - 2026-12-15
+
+### Changed
+- PoE2 frame: the red now sits on the skulls and the raised filigree only and fades out gradually, so
+  there's no reddish band on the title plate or visible edge where it ends. The ends of the corner and
+  skull pieces now blend into the plain edges, so there's no faint box around them.
+
+### Added
+- **Skill gems (PoE2):**
+  - Ctrl+C a skill gem to get its best supports, best first, with why each fits and its trade-offs. The skill
+    is added to *Skills & Builds → My skills*, and the first damage skill becomes your main skill.
+  - Ctrl+C an Uncut Skill, Spirit or Support Gem before cutting it to see what to cut it into for your build
+    (weapon, main skill element, missing roles like a buff or movement skill), plus better gems worth
+    waiting for. Copying never cuts a gem.
+  - A new **Skills & Builds** tab: look up any skill or support, pick your main skill, and plan an uncut gem by level.
+  - **Plan a build around it:** pick a skill and get its supports, a skill for each missing role (buff,
+    movement, mark or curse) that fits your weapon, the Spirit those buffs reserve, and gear stats to look for.
+    Skills you already use are ticked.
+  - **Spirit check:** buffs show whether their Spirit cost fits your spare Spirit (*My gear → Advanced*).
+    *My skills* shows what your buffs reserve.
+  - Click any support or skill in the Skills & Builds tab to open it. Filter the list by skills, supports,
+    *Fits my weapon* or *Fits my main skill*. Double-click adds a skill to *My skills*.
+  - **Trust labels:** each support shows *✔ Works* (the game's rules allow it) or *★ Game's pick* (GGG lists it
+    for that skill).
+  - **Read more links** on every skill: Maxroll and Mobalytics guides, poe.ninja's ladder builds, poe2db and
+    Mobalytics' gem page, opened in your browser.
+  - Quick menu → *My skill's supports*.
+- Supports are only suggested when the game's own rules allow them on that skill. The game's own
+  recommended supports come first. Data: the game files via RePoE (MIT), PoE2 1.0.0.4.
+
 ## [1.11.0-beta] - 2026-12-07
 
 ### Added

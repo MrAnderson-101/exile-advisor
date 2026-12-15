@@ -497,17 +497,19 @@ class Build:
     slots: dict = field(default_factory=dict)        # slot name -> Item
     weights: dict = field(default_factory=dict)
     profile: dict = field(default_factory=dict)      # class / style / element / defence the player picked
+    gems: dict = field(default_factory=dict)         # {"skills": [names], "main_skill": name}: advisor_gems
 
     def to_json(self) -> dict:
         return {"name": self.name, "level": self.level, "char_class": self.char_class,
                 "player_stats": self.player_stats, "weights": self.weights, "profile": self.profile,
+                "gems": self.gems,
                 "slots": {k: v.__dict__ for k, v in self.slots.items()}}
 
     @classmethod
     def from_json(cls, d: dict) -> "Build":
         b = cls(name=d.get("name", "My build"), level=d.get("level", 100), char_class=d.get("char_class", ""),
                 player_stats=d.get("player_stats", {}), weights=d.get("weights", {}),
-                profile=d.get("profile", {}))
+                profile=d.get("profile", {}), gems=d.get("gems", {}))
         fields = set(Item.__dataclass_fields__)
         for k, v in d.get("slots", {}).items():
             it = Item(**{f: val for f, val in v.items() if f in fields})

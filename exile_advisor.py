@@ -32,7 +32,8 @@ import advisor_themes as th  # noqa: E402
 import advisor_bosses as bosses  # noqa: E402
 import advisor_update as upd  # noqa: E402
 import advisor_i18n as i18n  # noqa: E402
-import advisor_coach as coach  # noqa: E402
+import advisor_coach as coach
+import advisor_gems as gems  # noqa: E402
 
 try:
     import keyboard  # passive global hotkey listener (never sends keys)
@@ -84,7 +85,7 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.11.0-beta"
+VERSION = "1.12.0-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
@@ -636,6 +637,141 @@ class Overlay:
             self.win = None
 
 
+def gem_skill_lines(name, build):
+    """Card lines for one skill or support: what it is, how it fits you, its best supports."""
+    n, e, kind = gems.find(name)
+    if not n:
+        return [(f"I don't know a gem called {name}.", WARN)]
+    out = []
+    tier = f"cut from an Uncut {'Support' if kind == 'support' else 'Spirit' if e.get('kind') == 'spirit' else 'Skill'} " \
+           f"Gem of level {e['tier']}+" if e.get("tier") else "can't be cut: it comes from an item or an Ascendancy"
+    weap = ", ".join(e.get("weapons", [])) or "any weapon"
+    if kind == "support":
+        out.append((e.get("text") or "", TEXT))
+        for ln in e.get("lines", []):
+            out.append(("  · " + ln, MOD_BLUE))
+        out.append((f"Group: {weap}  ·  {tier}", DIM))
+        mine = [s_ for s_ in gems.profile(build)["skills"] if gems.can_support(e, gems.find(s_)[1] or {})]
+        out.append("---")
+        if mine:
+            out.append(("Works with your " + ", ".join(mine), UP, True))
+        elif gems.profile(build)["skills"]:
+            out.append(("Doesn't work with any skill you use.", WARN, True))
+        else:
+            out.append(("Ctrl+C your skill gems and I'll say which ones this works with.", DIM))
+        return out
+    prof = gems.profile(build)
+    out.append((e.get("desc") or "", TEXT))
+    extra = f"  ·  reserves {e['spirit']} Spirit" if e.get("spirit") else ""
+    rn = gems.ROLE_NAME[gems.role(e)]
+    out.append((f"{rn[:1].upper() + rn[1:]}  ·  {weap}  ·  {tier}{extra}", DIM))
+    score, why = gems._skill_score(n, e, prof)
+    if why:
+        out.append(("For you: " + "; ".join(why), UP if score >= 8 else WARN))
+    sn = gems.spirit_note(e, build, owned=n in prof["skills"])
+    if sn:
+        out.append((sn[0], {"ok": UP, "warn": WARN}.get(sn[1], DIM)))
+    sups = gems.supports_for(n, build, limit=6)
+    if sups:
+        out.append("---")
+        out.append(("Best supports, best first", GOLD, True))
+        for i, r in enumerate(sups, 1):
+            tiers = " / ".join(f"{nm.split()[-1] if nm != r['family'] else nm} (lvl {t})" for t, nm in r["tiers"]) \
+                if len(r["tiers"]) > 1 else f"Uncut Support level {r['tier']}"
+            badge = "★ Game's pick" if r["recommended"] else "✔ Works"
+            out.append((f"{i}. {r['family'] if len(r['tiers']) > 1 else r['name']}  ·  {tiers}  ·  {badge}",
+                        TEXT, i == 1, r["name"]))
+            if r["why"]:
+                out.append(("     " + r["why"], DIM))
+            for c in r["costs"][:1]:
+                out.append(("     trade-off: " + c, WARN))
+        out.append((gems.TRUST_NOTE, DIM))
+    out.append("---")
+    out.append(("Read more (opens your browser)", GOLD, True))
+    for label, url in gems.links(n):
+        out.append(("  ↗ " + label, MOD_BLUE, False, url))
+    return out
+
+
+def _no_urls(lines):
+    """Cards can't click a line: leave the browser links to the Skills & Builds tab."""
+    out = []
+    for ln in lines:
+        if ln != "---" and len(ln) > 3 and str(ln[3]).startswith("http"):
+            continue
+        out.append(ln)
+    while out and (out[-1] == "---" or (out[-1][0] or "").startswith("Read more")):
+        out.pop()
+    return out
+
+
+def gem_plan_lines(name, build):
+    """'Plan a build around this skill': supports, a skill for each missing role, Spirit, gear stats."""
+    p = gems.build_plan(name, build)
+    if not p:
+        return [(f"{name} is a support: pick a skill gem to plan around.", WARN)]
+    out = [(f"A starter setup around {p['main']}, all from the game's rules and your weapon. Adjust to taste.",
+            DIM), "---", (f"Main skill: {p['main']}", GOLD, True, p["main"])]
+    for i, r in enumerate(p["supports"], 1):
+        tiers = " / ".join(nm.split()[-1] for t, nm in r["tiers"]) if len(r["tiers"]) > 1 else ""
+        out.append((f"  {i}. {r['family']}" + (f"  ({tiers})" if tiers else ""), TEXT, False, r["name"]))
+    if p["companions"]:
+        out.append("---")
+        out.append(("Add alongside it", GOLD, True))
+        for role_, c in p["companions"]:
+            extra = f"  ·  {c['spirit']} Spirit" if c.get("spirit") else ""
+            have = "  ✔ you have it" if c.get("have") else f"  ·  gem level {c['tier']}"
+            out.append((f"  {gems.ROLE_SHORT[role_].capitalize()}: {c['name']}{have}{extra}",
+                        UP if c.get("have") else TEXT, False, c["name"]))
+    if p["spirit"]:
+        spare = gems._spare_spirit(build) if build is not None else None
+        txt = f"Buffs above reserve {p['spirit']} Spirit"
+        txt += f" (you have {spare:g} spare)." if spare is not None else \
+            ". Your spare Spirit shows at the top of the game's Skills panel: type it on My gear → Advanced."
+        out.append((txt, WARN if spare is not None and spare < p["spirit"] else DIM))
+    if p["gear"]:
+        out.append("---")
+        out.append(("Look for on gear", GOLD, True))
+        out.append(("  " + "  ·  ".join(p["gear"]), TEXT))
+    out.append((gems.SUPPORT_RULE, DIM))
+    out.append((gems.TRUST_NOTE, DIM))
+    out.append(("Not a damage calculator: for exact numbers, use Path of Building. Found a guide you like? "
+                "The game's Build Planner can import it.", DIM))
+    out.append("---")
+    out.append((f"Proven builds with {p['main']} (opens your browser)", GOLD, True))
+    for label, url in gems.links(p["main"])[:3]:
+        out.append(("  ↗ " + label, MOD_BLUE, False, url))
+    return out
+
+
+def gem_cut_lines(level, kind, build):
+    """Card lines for 'what should I cut this Uncut Gem into?'"""
+    o = gems.cut_options(level, kind, build)
+    out = [(o["verdict"], UP if o["now"] and "Best" in o["verdict"] else WARN, True)]
+    if kind != "support" and not gems.profile(build)["skills"]:
+        out.append(("Tip: Ctrl+C the skill gems you already use so I can match them.", DIM))
+    out.append("---")
+    for i, r in enumerate(o["now"], 1):
+        label = r["name"] + (f"  ·  for {r['for']}" if r.get("for") else "")
+        if r.get("spirit"):
+            label += f"  ·  {r['spirit']} Spirit"
+        out.append((f"{i}. {label}", TEXT, i == 1, r["name"]))
+        if r.get("why"):
+            out.append(("     " + "; ".join(r["why"]) if isinstance(r["why"], list) else "     " + r["why"], DIM))
+        sn = gems.spirit_note(gems.find(r["name"])[1] or {}, build) if r.get("spirit") else None
+        if sn and sn[1] == "warn":
+            out.append(("     " + sn[0], WARN))
+    if o["later"]:
+        out.append("---")
+        out.append(("Worth waiting for (higher-level gems)", GOLD, True))
+        for r in o["later"]:
+            out.append((f"{r['name']}  ·  level {r['tier']}  ·  " + "; ".join(r["why"]), DIM))
+    if o["owned"]:
+        out.append((f"Already yours: {', '.join(o['owned'][:6])}", DIM))
+    out.append(("Copying a gem never cuts it. Cut it in the Gemcutting window when you're sure.", DIM))
+    return out
+
+
 class Card:
     """A small framed note that isn't about an item: boss cards, death hints, the session summary.
     It opens where you last dragged it (top middle at first), never takes focus, and closes on a
@@ -1051,6 +1187,7 @@ class QuickMenu:
     the menu doesn't take focus, so the game keeps your keyboard."""
 
     ITEMS = [("coach", "What do I do now?", "your next steps, best first"),
+             ("gems", "My skill's supports", "best supports for your main skill"),
              ("goals", "Gear goals", "what to look for next"),
              ("panel", "Full breakdown", "last item checked, in detail"),
              ("hideall", "Hide / show overlays", "clean screen for a fight"),
@@ -1204,6 +1341,8 @@ class QuickMenu:
             a.goals.toggle(a.build)
         elif act == "coach":
             a.show_coach()
+        elif act == "gems":
+            a.show_skill_card()
         elif act == "session":
             a.show_session()
         elif act == "update":
@@ -2422,6 +2561,8 @@ class App:
         ttk.Label(ft, text='Own search tip: short pieces of item text joined with | for "or", e.g.  "m li|movem|'
                            'cold r"  (life, movement speed, cold res).', style="Dim.TLabel").pack(anchor="w")
         self.root.after(200, self._filter_opts_changed)
+
+        self._build_skills_tab(nb)
 
         # --- Build basics tab
         bb = ttk.Frame(nb, padding=8)
@@ -4224,6 +4365,10 @@ class App:
             return ""
 
     def _handle(self, text, force=False):
+        g_ = gems.parse_gem_text(text) if GAME == "poe2" else None
+        if g_:
+            self._handle_gem(g_)
+            return
         item = eng.parse_game_item(text)
         if item is not None:
             self._note_unknown(item)
@@ -4280,6 +4425,229 @@ class App:
         self.session.on_check(v.label, v.pct, item.display)
         if not self.dashboard.visible:   # panel open = it updates there, no extra popup
             self.overlay.show(item, v)
+
+    def _handle_gem(self, g_):
+        """Ctrl+C on a gem: an Uncut Gem -> what to cut it into; a skill gem -> its best supports (and it's
+        remembered as one of your skills); a support gem -> what it does and which of your skills it fits."""
+        self._ensure_build()
+        if "uncut" in g_:
+            kind, lvl = g_["uncut"], g_["level"]
+            self.card.show(f"Uncut {kind.title()} Gem (level {lvl})", gem_cut_lines(lvl, kind, self.build),
+                           sub="what to cut it into", secs=40)
+            self._skills_show_cut(lvl, kind)
+            return
+        name = g_["gem"]
+        sub = ""
+        if g_["kind"] == "skill":
+            if gems.add_skill(self.build, name):
+                eng.save_build(self.build, BUILD_PATH)
+                sub = "added to your skills"
+                self._skills_refresh()
+        self.card.show(name, _no_urls(gem_skill_lines(name, self.build)), sub=sub or "skill gem", secs=40,
+                       link=("Guides and more: Skills & Builds tab", lambda n=name: self._open_skills(n)))
+        self._skills_show(name)
+
+    def _open_skills(self, name):
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.nb.select(self.skills_tab)
+        except (tk.TclError, AttributeError):
+            pass
+        self._skills_show(name)
+
+    def show_skill_card(self):
+        main = (self.build.gems.get("main_skill") if self.build else "") or ""
+        if GAME != "poe2":
+            self.card.show("Skill gems", [("Skill gem help is PoE2-only for now.", DIM)], secs=10)
+        elif not main:
+            self.card.show("Skill gems", [("Ctrl+C your main skill gem in game first: I'll remember it and show "
+                                           "its best supports here.", TEXT)], secs=15)
+        else:
+            self.card.show(main, _no_urls(gem_skill_lines(main, self.build)), sub="your main skill", secs=40,
+                           link=("Guides and more: Skills & Builds tab", lambda n=main: self._open_skills(n)))
+
+    # ---------------- Skills tab
+    def _build_skills_tab(self, nb):
+        sk = ttk.Frame(nb, padding=8)
+        nb.add(sk, text="Skills & Builds")
+        self.skills_tab = sk
+        if GAME != "poe2":
+            ttk.Label(sk, text="Skill gem help is PoE2-only for now. PoE1's gems and links work differently: "
+                               "it's planned.", style="Dim.TLabel").pack(anchor="w")
+            self.skill_list = None
+            return
+        ttk.Label(sk, text="Pick a skill to see what it does, how it fits your build and its best supports. "
+                           "Ctrl+C a skill gem in game and it's added to My skills. Ctrl+C an Uncut Gem to see "
+                           "what to cut it into (copying never cuts it).", style="Dim.TLabel",
+                  wraplength=px(860), justify="left").pack(anchor="w", pady=(0, 6))
+        top = ttk.Frame(sk); top.pack(fill="x")
+        ttk.Label(top, text="I have an Uncut").pack(side="left")
+        self.uncut_kind = tk.StringVar(value="Skill")
+        ttk.Combobox(top, textvariable=self.uncut_kind, values=["Skill", "Spirit", "Support"], state="readonly",
+                     width=8).pack(side="left", padx=4)
+        ttk.Label(top, text="Gem of level").pack(side="left")
+        self.uncut_level = tk.IntVar(value=max(1, min(20, int(self.settings.get("uncut_level", 1)))))
+        ttk.Spinbox(top, from_=1, to=20, width=4, textvariable=self.uncut_level).pack(side="left", padx=4)
+        ttk.Button(top, text="What should I cut?", command=lambda: self._skills_show_cut(
+            self.uncut_level.get(), self.uncut_kind.get().lower())).pack(side="left", padx=6)
+        ttk.Label(top, text=f"game data {gems.data_version() or '?'}", style="Dim.TLabel").pack(side="right")
+        body = ttk.Frame(sk); body.pack(fill="both", expand=True, pady=(6, 0))
+        left = ttk.Frame(body); left.pack(side="left", fill="y")
+        ttk.Label(left, text="My skills (★ = main)").pack(anchor="w")
+        self.my_skills = tk.Listbox(left, height=6, width=30, exportselection=False)
+        style_text(self.my_skills)
+        self.my_skills.pack(fill="x")
+        self.my_skills.bind("<<ListboxSelect>>", lambda e: self._skills_pick(self.my_skills))
+        mb = ttk.Frame(left); mb.pack(fill="x", pady=(2, 6))
+        ttk.Button(mb, text="★ Main", command=self._skills_make_main).pack(side="left")
+        ttk.Button(mb, text="Remove", command=self._skills_remove).pack(side="left", padx=4)
+        ttk.Button(mb, text="Add", command=self._skills_add).pack(side="left")
+        self.spirit_lbl = ttk.Label(left, text="", style="Dim.TLabel")
+        self.spirit_lbl.pack(anchor="w")
+        ttk.Button(left, text="Plan a build around it", command=self._skills_plan).pack(fill="x", pady=(0, 6))
+        fr = ttk.Frame(left); fr.pack(fill="x")
+        ttk.Label(fr, text="Find").pack(side="left")
+        self.skill_filter = tk.StringVar(value="All")
+        fcb = ttk.Combobox(fr, textvariable=self.skill_filter, state="readonly", width=16,
+                           values=["All", "Skills", "Supports", "Fits my weapon", "Fits my main skill"])
+        fcb.pack(side="right")
+        fcb.bind("<<ComboboxSelected>>", lambda e: self._skills_search())
+        self.skill_q = tk.StringVar()
+        q = ttk.Entry(left, textvariable=self.skill_q, width=30); q.pack(fill="x", pady=(2, 0))
+        self.skill_q.trace_add("write", lambda *a: self._skills_search())
+        self.skill_list = tk.Listbox(left, height=14, width=30, exportselection=False)
+        style_text(self.skill_list)
+        self.skill_list.pack(fill="both", expand=True, pady=(2, 0))
+        self.skill_list.bind("<<ListboxSelect>>", lambda e: self._skills_pick(self.skill_list))
+        self.skill_list.bind("<Double-Button-1>", lambda e: (self._skills_pick(self.skill_list), self._skills_add()))
+        self.skill_txt = tk.Text(body, wrap="word", height=22)
+        style_text(self.skill_txt)
+        self.skill_txt.configure(padx=12, pady=10)
+        self.skill_txt.pack(side="left", fill="both", expand=True, padx=(8, 0))
+        for tag, fg, bold in (("h", GOLD, True), ("t", TEXT, False), ("tb", TEXT, True), ("d", DIM, False),
+                              ("m", MOD_BLUE, False), ("u", UP, False), ("ub", UP, True), ("w", WARN, False),
+                              ("wb", WARN, True)):
+            self.skill_txt.tag_configure(tag, foreground=fg, font=(F, 10, "bold") if bold else (F, 10))
+        self.skill_txt.tag_configure("title", foreground=GOLD, font=(F, 13, "bold"), spacing3=6)
+        self.skill_txt.tag_configure("link", underline=True)
+        self.skill_txt.tag_bind("link", "<Enter>", lambda e: self.skill_txt.configure(cursor="hand2"))
+        self.skill_txt.tag_bind("link", "<Leave>", lambda e: self.skill_txt.configure(cursor=""))
+        self._skill_links = {}
+        self._skills_selected = ""
+        self._skills_refresh()
+        self._skills_search()
+        main = self.build.gems.get("main_skill") if self.build else ""
+        if main:
+            self._skills_show(main)
+        else:
+            self._skills_render("Skills", [("Ctrl+C your main skill gem in game, or find it on the left.", DIM)])
+
+    def _skills_render(self, title, lines):
+        t = getattr(self, "skill_txt", None)
+        if t is None:
+            return
+        cmap = {GOLD: "h", TEXT: "t", DIM: "d", MOD_BLUE: "m", UP: "u", WARN: "w"}
+        t.configure(state="normal")
+        t.delete("1.0", "end")
+        t.insert("end", title + "\n", "title")
+        for ln in lines:
+            if ln == "---" or ln[0] == "---":
+                t.insert("end", "\n")
+                continue
+            text, fg, *rest = ln
+            bold = rest[0] if rest else False
+            link = rest[1] if len(rest) > 1 else None
+            tag = cmap.get(fg, "t")
+            if bold and tag + "b" in ("tb", "ub", "wb"):
+                tag += "b"
+            if link:
+                ltag = f"lnk{len(self._skill_links)}"
+                self._skill_links[ltag] = link
+                t.tag_bind(ltag, "<Button-1>", lambda e, n=link: webbrowser.open(n) if n.startswith("http")
+                           else self._skills_show(n))
+                t.insert("end", text + "\n", (tag, "link", ltag))
+            else:
+                t.insert("end", text + "\n", tag)
+        t.configure(state="disabled")
+
+    def _skills_show(self, name):
+        if getattr(self, "skill_txt", None) is None or not name:
+            return
+        self._skills_selected = name
+        self._skills_render(name, gem_skill_lines(name, self.build))
+
+    def _skills_plan(self):
+        n = self._skills_selected or (self.build.gems.get("main_skill") if self.build else "")
+        if not n:
+            self._flash("Pick a skill first")
+            return
+        self._skills_render(f"Build plan: {n}", gem_plan_lines(n, self.build))
+
+    def _skills_show_cut(self, level, kind):
+        if getattr(self, "skill_txt", None) is None:
+            return
+        self.settings["uncut_level"] = int(level)
+        self._skills_render(f"Uncut {kind.title()} Gem, level {level}", gem_cut_lines(int(level), kind, self.build))
+
+    def _skills_search(self):
+        if getattr(self, "skill_list", None) is None:
+            return
+        self.skill_list.delete(0, "end")
+        f = self.skill_filter.get()
+        kind = {"Skills": "skill", "Supports": "support"}.get(f, "all")
+        names = gems.search(self.skill_q.get(), kind, limit=400)
+        if f == "Fits my weapon":
+            grp = gems.profile(self.build)["groups"] if self.build else set()
+            names = [n for n in names if grp & set((gems.find(n)[1] or {}).get("weapons", []))]
+        elif f == "Fits my main skill":
+            main = (self.build.gems.get("main_skill") if self.build else "") or ""
+            ok = {r["name"] for r in gems.supports_for(main, self.build, limit=400)} if main else set()
+            names = [n for n in names if n in ok]
+        for n in names[:200]:
+            self.skill_list.insert("end", n)
+
+    def _skills_refresh(self):
+        lb = getattr(self, "my_skills", None)
+        if lb is None or not self.build:
+            return
+        lb.delete(0, "end")
+        main = self.build.gems.get("main_skill", "")
+        for n in self.build.gems.get("skills", []):
+            lb.insert("end", ("★ " if n == main else "   ") + n)
+        used = gems.spirit_used(self.build)
+        if getattr(self, "spirit_lbl", None) is not None:
+            self.spirit_lbl.configure(text=f"Your buffs reserve {used} Spirit (before supports)" if used else "")
+
+    def _skills_pick(self, lb):
+        sel = lb.curselection()
+        if sel:
+            self._skills_show(lb.get(sel[0]).replace("★", "").strip())
+
+    def _skills_add(self):
+        n = self._skills_selected
+        self._ensure_build()
+        if n and gems.add_skill(self.build, n):
+            eng.save_build(self.build, BUILD_PATH)
+            self._skills_refresh()
+            self._skills_show(n)
+        elif n and gems.find(n)[2] == "support":
+            self._flash("That's a support gem: My skills holds skill gems")
+
+    def _skills_make_main(self):
+        n = self._skills_selected
+        if n and self.build:
+            gems.add_skill(self.build, n, main=True)
+            eng.save_build(self.build, BUILD_PATH)
+            self._skills_refresh()
+            self._skills_show(n)
+
+    def _skills_remove(self):
+        n = self._skills_selected
+        if n and self.build:
+            gems.remove_skill(self.build, n)
+            eng.save_build(self.build, BUILD_PATH)
+            self._skills_refresh()
 
     def _show_worn(self, item):
         """Ctrl+C on something you're wearing: say so, and say how that slot is doing."""
@@ -4372,6 +4740,24 @@ Ctrl+Shift+E → Gear goals. It lists what to fix first (weak resistances, an ol
 weapon, empty sockets), then your slots from weakest to strongest, each with
 what to look for. It updates whenever you capture gear."""),
 
+("Skill gems: supports and what to cut (PoE2)", """
+Ctrl+C a skill gem in game: you get its best supports, best first, and it's added to Skills & Builds → My skills.
+The first damage skill you copy becomes your main skill (★ Main changes it).
+
+Ctrl+C an Uncut Skill, Spirit or Support Gem BEFORE you cut it: you get what to cut it into for your
+build, and anything worth waiting for at a higher level. Copying never cuts a gem.
+
+Supports are only suggested if the game's own rules let them support that skill. "The game recommends
+it" means the game itself lists it for that skill. Trade-offs (like "less damage after chaining") are
+shown so you can judge. Labels: "✔ Works" = the game's rules allow it; "★ Game's pick" = GGG lists
+it for that skill. For proven builds, each skill links to Maxroll, Mobalytics and poe.ninja's ladder
+(opens your browser).
+
+Skills & Builds tab → Plan a build around it: supports, a buff, a movement skill and a mark or curse that fit
+your weapon, the Spirit they need and the gear stats to look for. Click any name to open it.
+
+Quick menu (Ctrl+Shift+E) → My skill's supports shows your main skill's card any time.
+"""),
 ("The quick menu and keys", """
 Ctrl+Shift+E opens a menu at your mouse. Click what you want:
    Gear goals · Full breakdown · Boss card (in a boss area) · Hide/show

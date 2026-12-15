@@ -17,8 +17,8 @@ a fork of Awakened PoE Trade. MIT License, Copyright (c) 2020 Alexander Drozdov.
 `assets/i18n/LICENSE-Exiled-Exchange-2.txt`.
 
 ## RePoE
-`assets/i18n/base_classes.json` is built from RePoE's PoE2 data export (https://github.com/repoe-fork/poe2).
-MIT License, Copyright (c) 2016 brather1ng. Full licence: `assets/i18n/LICENSE-RePoE.txt`.
+`assets/i18n/base_classes.json` and `assets/gems/poe2_gems.json` (skill and support gem data) are built from RePoE's PoE2 data export (https://github.com/repoe-fork/poe2).
+MIT License, Copyright (c) 2016 brather1ng. Full licence: `assets/i18n/LICENSE-RePoE.txt` (copy in `assets/gems/`).
 
 The game text inside these tables (stat wordings, item names) is from Path of Exile 2 and belongs to
 Grinding Gear Games.

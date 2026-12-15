@@ -6,7 +6,7 @@ The early acts are forgiving. The wall comes later: a boss that suddenly flatten
 
 > **A learning aid, not an oracle.** Verdicts are estimates built from the item's text and a simplified picture of your build. Exile Advisor can be wrong, especially with unusual items, uniques and right after a game patch. Use it to learn what to look for, and trust your own judgment for big decisions.
 
-Press **Ctrl+C** on any item and get a verdict for *your* build: should you wear it, keep it, salvage it or sell it, and why, in plain English. It also builds your loot filter, tells you what to upgrade next and shows Boss Cards as you play. No typing, no build codes.
+Press **Ctrl+C** on any item and get a verdict for *your* build: should you wear it, keep it, salvage it or sell it, and why, in plain English. It also builds your loot filter, tells you what to upgrade next, picks supports for your skills, tells you what to cut your Uncut Gems into and shows Boss Cards as you play. No typing, no build codes.
 
 [![Watch the demo video on YouTube: Exile Advisor in game, with Gear Goals, an item verdict and the game's inventory](docs/video-thumb.jpg)](https://youtu.be/YGtOvv95Sd8)
 
@@ -67,6 +67,16 @@ It works out by itself:
 - It can't see your character sheet, so it warns when an item needs far more Strength, Dexterity or Intelligence than anything you wear. Type your attributes on *My gear → Advanced* for an exact check.
 - Any other line it can't score is shown on the verdict as **⚠ Not scored, so judge it yourself**, and the SELL/DISENCHANT advice tells you to check that line first. Nothing is silently ignored.
 - Lines it can't read are saved to `unknown_mods.txt` (Settings → Report a problem) so they can be added.
+
+## Skill gems (PoE2)
+Stop googling which supports go with which skill.
+
+- **Ctrl+C a skill gem:** its best supports, best first, with why each one fits and any trade-off (like *less damage after chaining*). The skill is added to your list on the **Skills & Builds** tab.
+- **Ctrl+C an Uncut Gem before you cut it:** what to cut it into for *your* build (your weapon, your main skill's element, what you're missing, like a movement skill or a buff), plus anything worth waiting for at a higher level. Copying never cuts a gem.
+- **Plan a build around a skill:** its supports, a buff, a movement skill and a mark or curse that fit your weapon, the Spirit they reserve, and the gear stats to look for.
+- **Skills & Builds tab:** look up any skill or support (filter by *Fits my weapon* or *Fits my main skill*), set your main skill, or type in an uncut gem's level to plan ahead. Buffs show whether they fit your spare Spirit.
+
+It only suggests supports the game's own rules allow on that skill, and puts the ones the game itself recommends first. Each support is labelled **✔ Works** (the game's rules allow it) or **★ Game's pick** (GGG lists it for that skill), so you know what a suggestion rests on. For proven builds, every skill links to Maxroll, Mobalytics and poe.ninja's ladder, opened in your own browser (Exile Advisor doesn't download those pages). The data comes straight from the game files (via RePoE, MIT) and is updated each patch. It's a starting point, not a damage calculator: for exact numbers, use Path of Building.
 
 ## PoE1 and PoE2
 One download covers both games. Exile Advisor picks the game whose log was written last, which is the one you're playing, and switches when you change games. To fix it to one game, use **Settings → Game**.
@@ -133,7 +143,7 @@ It never changes game files or the game's settings.
 | Only when you click **Update now** | GitHub (github.com and its download servers) | Downloads that release's zip. See [Updating](#updating) |
 | Only if you paste a Path of Building link | pobb.in or poe.ninja | Fetches that build code |
 
-That's the complete list. Links you click in the quick menu or on a Boss Card (the PoE shop, the community wiki) open in your own browser; Exile Advisor doesn't handle those pages. Like any web request, the sites above see your IP address.
+That's the complete list. Links you click in the quick menu, on a Boss Card or on the Skills & Builds tab (the PoE shop, the community wiki, build guides) open in your own browser; Exile Advisor doesn't handle those pages. Like any web request, the sites above see your IP address.
 
 **No accounts, no tracking.** No analytics, no telemetry, no ads, no sign-in. It never asks for your Path of Exile password, session or `POESESSID`, and it never talks to GGG's servers. Nothing leaves your PC unless you choose to share it, for example by copying Self-check results into a bug report.
 
@@ -199,7 +209,7 @@ Your data lives in `%APPDATA%\ExileAdvisor\` (gear, settings, logs).
 
 ## Credits
 Loot filter base: **NeverSink's filters**, MIT licence, (c) NeverSink. PoE2: https://github.com/NeverSinkDev/NeverSink-Filter-for-PoE2, PoE1: https://github.com/NeverSinkDev/NeverSink-Filter (its licence is saved next to it as `NeverSink-LICENSE.txt`).
-Game-language tables (`assets/i18n`) are built by `tools/build_translations.py` from **Exiled Exchange 2**'s data (MIT, https://github.com/Kvan7/Exiled-Exchange-2) and **RePoE** (MIT, https://github.com/repoe-fork). Their licences are in `assets/i18n`.
+Skill gem data (`assets/gems`) is built by `tools/build_gem_data.py` from **RePoE**'s PoE2 export (MIT, https://github.com/repoe-fork/poe2). Game-language tables (`assets/i18n`) are built by `tools/build_translations.py` from **Exiled Exchange 2**'s data (MIT, https://github.com/Kvan7/Exiled-Exchange-2) and **RePoE** (MIT, https://github.com/repoe-fork). Their licences are in `assets/i18n`.
 Frame art is cut from the project's own frame template by `tools/extract_frame_art.py`. See THIRD_PARTY_NOTICES.md.
 
 This product isn't affiliated with or endorsed by Grinding Gear Games or NeverSink in any way.

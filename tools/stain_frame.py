@@ -24,21 +24,36 @@ def stain(path, out_path, strength, colour="red"):
     rgb, al = a[..., :3], a[..., 3] / 255
     h, w = al.shape
     lum = (0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]) / 255
-    # even across light and dark: a gentle lean toward mid-tones, never on/off
-    tone = 0.7 + 0.3 * np.clip(1 - np.abs(lum - 0.4) / 0.4, 0, 1)
     yy, xx = np.mgrid[0:h, 0:w]
     name = os.path.basename(path)
-    if name.startswith("crest_"):
-        d = np.hypot((xx - w / 2) / (w / 2), (yy - h / 2) / (h / 2))       # 0 centre, 1 at the sides
-        fade = 1 - smooth((d - 0.25) / 0.7)
+    if colour == "silver":
+        # silver sits close to the blue, so an even stain reads well
+        tone = 0.7 + 0.3 * np.clip(1 - np.abs(lum - 0.4) / 0.4, 0, 1)
+        if name.startswith("crest_"):
+            d = np.hypot((xx - w / 2) / (w / 2), (yy - h / 2) / (h / 2))
+            fade = 1 - smooth((d - 0.25) / 0.7)
+        else:
+            cx = 0 if ("_tl" in name or "_bl" in name) else w
+            cy = 0 if ("_tl" in name or "_tr" in name) else h
+            d = np.hypot((xx - cx) / w, (yy - cy) / h)
+            fade = 1 - smooth((d - 0.15) / 0.85)
     else:
-        cx = 0 if ("_tl" in name or "_bl" in name) else w
-        cy = 0 if ("_tl" in name or "_tr" in name) else h
-        d = np.hypot((xx - cx) / w, (yy - cy) / h)                          # 0 outer corner, ~1.4 far ends
-        fade = 1 - smooth((d - 0.15) / 0.85)
+        # red on bronze shows every edge, so: stain the raised metal (the lit parts of the skull and
+        # filigree), not the dark plate behind the title, and fade out gradually over the whole piece.
+        tone = smooth((lum - 0.09) / 0.26)
+        if name.startswith("crest_"):
+            sy = 0.35 if "crest_top" in name else 0.6     # centre on the skull
+            d = np.hypot((xx - w / 2) / (w / 2), (yy - h * sy) / (h * 0.75))
+            fade = (1 - smooth(d / 1.05)) ** 1.2
+        else:
+            cx = 0 if ("_tl" in name or "_bl" in name) else w
+            cy = 0 if ("_tl" in name or "_tr" in name) else h
+            d = np.hypot((xx - cx) / w, (yy - cy) / h)
+            fade = (1 - smooth(d / 1.0)) ** 1.2
     wgt = np.clip(strength * fade * tone, 0, 0.9)
+    blur = max(2, min(h, w) / (40 if colour == "silver" else 18))
     wgt = np.array(Image.fromarray((wgt * 255).astype(np.uint8)).filter(
-        ImageFilter.GaussianBlur(max(2, min(h, w) / 40)))).astype(float) / 255 * al
+        ImageFilter.GaussianBlur(blur))).astype(float) / 255 * al
     if colour == "silver":            # bright, cool, nearly colourless metal; keeps the light and texture
         v = lum * 255 * 1.25 + 22
         stained = np.stack([v * 0.97, v * 0.99, v * 1.03], -1)

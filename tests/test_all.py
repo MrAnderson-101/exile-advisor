@@ -617,5 +617,63 @@ try:
 except ImportError:
     pass
 
+# --- skill gems: supports and what to cut
+import advisor_gems as _gm  # noqa: E402
+_n, _la, _k = _gm.find("lightning arrow")
+check("gem data loads (PoE2 1.0)", _n == "Lightning Arrow" and _k == "skill" and _la["tier"] >= 1
+      and _gm.data_version().startswith("1."))
+_sups = _gm.supports_for("Lightning Arrow", mike(32), limit=12)
+check("every suggested support really works with the skill",
+      _sups and all(_gm.can_support(_gm.find(r["name"])[1], _la) for r in _sups))
+check("the game's own recommendations come first", _sups[0]["recommended"] and "Chain" in [r["family"] for r in _sups])
+check("no fire or cold supports ranked high for a lightning skill",
+      not any(_gm.elements(_gm.find(r["name"])[1]) & {"fire", "cold"} for r in _sups[:6]))
+_nonproj = next(k for k, v in _gm.load()["skills"].items()
+                if v["tier"] and v["types"] and not {"Projectile", "Chains"} & set(v["types"]))
+check("Chain doesn't show for a skill that can't chain",
+      all(r["family"] != "Chain" for r in _gm.supports_for(_nonproj, None, limit=100)), _nonproj)
+check("support tiers grouped (Chain I/II/III)", any(len(r["tiers"]) > 1 for r in _sups))
+_b = mike(32)
+check("support cut asks for your skills first", "Copy" in _gm.cut_options(2, "support", _b)["verdict"])
+_gm.add_skill(_b, "Lightning Arrow")
+check("first damage skill becomes the main skill", _b.gems.get("main_skill") == "Lightning Arrow")
+_o = _gm.cut_options(5, "skill", _b)
+check("cut options are all within the gem's level", _o["now"] and all(r["tier"] <= 5 for r in _o["now"]))
+check("cut options fit a bow build", all("Bow" in _gm.find(r["name"])[1]["weapons"] for r in _o["now"][:3]))
+check("skills you have aren't suggested again", "Lightning Arrow" not in [r["name"] for r in _o["now"]]
+      and "Lightning Arrow" in _o["owned"])
+_os = _gm.cut_options(3, "support", _b)
+check("support cut suggests supports for your skill", _os["now"] and all(r["tier"] <= 3 for r in _os["now"])
+      and _os["now"][0]["for"] == "Lightning Arrow")
+_b2 = e.Build.from_json(_b.to_json())
+check("your skills are saved with your gear", _b2.gems.get("skills") == ["Lightning Arrow"])
+g.recompute_weights(_b2)
+check("rebuilding the profile keeps your skills", _b2.gems.get("main_skill") == "Lightning Arrow")
+check("copied Uncut Skill Gem", _gm.parse_gem_text("Item Class: Uncut Skill Gems\nRarity: Currency\n"
+      "Uncut Skill Gem (Level 7)\n--------\nx") == {"uncut": "skill", "level": 7})
+check("copied Uncut Support Gem with a Level line", _gm.parse_gem_text("Item Class: Uncut Support Gems\n"
+      "Rarity: Currency\nUncut Support Gem\n--------\nLevel: 3\n") == {"uncut": "support", "level": 3})
+check("copied skill gem", _gm.parse_gem_text("Item Class: Skill Gems\nRarity: Gem\nLightning Arrow\n--------\n"
+      "Attack\nLevel: 9\n") == {"gem": "Lightning Arrow", "kind": "skill", "level": 9})
+check("gear isn't mistaken for a gem", _gm.parse_gem_text(ITEMS["bow"]) is None)
+check("search finds by name and by tag", "Lightning Arrow" in _gm.search("lightning ar")
+      and len(_gm.search("bow")) > 10)
+
+_pl = _gm.build_plan("Lightning Arrow", mike(32))
+check("build plan: supports, a buff and a movement skill for a bow",
+      len(_pl["supports"]) >= 4 and {"buff", "mobility"} <= {r for r, _c in _pl["companions"]}
+      and all("Bow" in _gm.find(c["name"])[1]["weapons"] for _r, c in _pl["companions"]))
+check("build plan: lightning gear stats", any("lightning" in x for x in _pl["gear"]))
+check("a support can't be a build's main skill", _gm.build_plan("Chain I") == {})
+_bs = mike(32); _bs.player_stats["SpareSpirit"] = 20
+check("buff too expensive for your spare Spirit", _gm.spirit_note(_gm.find("Herald of Thunder")[1], _bs)[1] == "warn")
+_bs.player_stats["SpareSpirit"] = 60
+check("buff fits your spare Spirit", _gm.spirit_note(_gm.find("Herald of Thunder")[1], _bs)[1] == "ok")
+check("Escape Shot counts as a movement skill", _gm.role(_gm.find("Escape Shot")[1]) == "mobility")
+
+_lk = dict(_gm.links("Sniper's Mark"))
+check("guide links for a skill", _lk["poe2db"].endswith("Sniper%27s_Mark")
+      and _lk["Mobalytics gem page"].endswith("/snipers-mark") and "maxroll.gg" in _lk["Maxroll guides"])
+
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)
