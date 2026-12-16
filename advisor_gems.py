@@ -81,7 +81,8 @@ def find(name: str):
 
 def search(text: str, kind: str = "all", limit: int = 60) -> list:
     """Gem names matching what you typed: names that start with it first, then names that contain it,
-    then tag matches ('lightning', 'bow'). Only gems you can actually cut (tier 1+)."""
+    then tag matches ('lightning', 'bow'). Includes skills that come from items (weapon, runes, uniques):
+    you can't cut those, but you can use them."""
     d = load()
     n = _norm(text)
     tables = [("skill", d["skills"]), ("support", d["supports"])]
@@ -90,7 +91,7 @@ def search(text: str, kind: str = "all", limit: int = 60) -> list:
     first, second, third = [], [], []
     for k_, table in tables:
         for name, v in table.items():
-            if not v.get("tier"):
+            if not v.get("tier") and (k_ == "support" or not v.get("types")):
                 continue
             nn = _norm(name)
             if not n or nn.startswith(n):
@@ -264,12 +265,16 @@ def supports_for(skill_name: str, build=None, limit: int = 10, max_tier: int = 5
             score += 2 * len(shared)
         if prof["groups"] and sup.get("weapons") and set(sup["weapons"]) & prof["groups"]:
             score += 3
+        cap_txt, cap_state = capacity_note(sup, build) if build is not None else ("", None)
+        if cap_state == "full":
+            score -= 25                       # no room for another support of this colour right now
         penalty = [ln for ln in sup.get("lines", []) if re.search(r"\bless\b|\breduced\b|Cannot|cannot", ln)]
         if penalty:
             score -= 2 * len(penalty)
         out.append({"name": sname, "family": fam, "tier": tier, "tiers": [(t, nm) for t, nm, _ in tiers],
                      "recommended": fam in rec_fam, "why": "; ".join(reasons), "text": sup.get("text", ""),
-                     "lines": sup.get("lines", []), "costs": penalty, "score": score})
+                     "lines": sup.get("lines", []), "costs": penalty, "score": score,
+                     "attr": COLOUR_STAT.get(sup.get("color", ""), ""), "capacity": cap_txt, "cap_state": cap_state})
     out.sort(key=lambda x: -x["score"])
     return out[:limit]
 
@@ -309,7 +314,7 @@ def cut_options(level: int, gem: str = "skill", build=None, limit: int = 6) -> d
     prof = profile(build) if build is not None else {"groups": set(), "colour": "", "elements": set(),
                                                         "skills": [], "main": ""}
     if gem == "support":
-        return _support_options(level, prof, limit)
+        return _support_options(level, dict(prof, _build=build), limit)
     kinds = {"skill": ("active",), "spirit": ("spirit",)}.get(gem, ("active",))
     now, later, owned = [], [], []
     for name, e in d["skills"].items():
@@ -349,14 +354,17 @@ def _support_options(level: int, prof: dict, limit: int) -> dict:
                 "verdict": "Copy (Ctrl+C) the skill gems you use first, so I know what to support."}
     rows = {}
     for i, sk in enumerate(targets[:5]):
-        for r in supports_for(sk, None, limit=40, max_tier=level):
+        for r in supports_for(sk, prof.get("_build"), limit=40, max_tier=level):
             fam_tiers = [t for t, _ in r["tiers"] if t <= level]
             best_t = max(fam_tiers) if fam_tiers else r["tier"]
             name = next(nm for t, nm in r["tiers"] if t == best_t)
             score = r["score"] - i * 15 + best_t
             prev = rows.get(r["family"])
             if not prev or score > prev["score"]:
-                rows[r["family"]] = {"name": name, "tier": best_t, "for": sk, "why": r["why"],
+                why = r["why"]
+                if r.get("cap_state") == "full":
+                    why = (why + "; " if why else "") + r["capacity"]
+                rows[r["family"]] = {"name": name, "tier": best_t, "for": sk, "why": why,
                                      "score": score, "desc": r["text"], "lines": r["lines"]}
     now = sorted(rows.values(), key=lambda r: -r["score"])[:limit]
     verdict = f"Best pick: {now[0]['name']} for {now[0]['for']}" if now else "No supports at this level fit your skills."
@@ -502,7 +510,6 @@ def links(name: str) -> list:
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower().replace("'", "")).strip("-")
     return [("Maxroll guides", q("maxroll.gg")),
             ("Mobalytics guides", q("mobalytics.gg")),
-            ("poe.ninja ladder builds", "https://poe.ninja/poe2/builds"),
             ("poe2db", "https://poe2db.tw/us/" + quote(name.replace(" ", "_"))),
             ("Mobalytics gem page", "https://mobalytics.gg/poe-2/database/gems/" + slug)]
 
@@ -511,3 +518,61 @@ TRUST_NOTE = ("Works = the game's rules allow it.  Game's pick = GGG itself list
               "Neither means proven strongest: check a guide or the ladder for that.")
 SUPPORT_RULE = ("In game you can't socket two of the same support at once, or two tiers of one support "
                 "(like Chain I and Chain II) in one skill.")
+
+
+# ---------------------------------------------------------------- support gem capacity (1.0)
+# The top of the game's Skills panel shows "Support Gem Capacity: Str (4/7), Dex (3/5), Int (1/6)": each
+# support uses capacity of its colour's attribute. Typed on My gear → Advanced (the panel can't be copied).
+COLOUR_STAT = {"r": "Str", "g": "Dex", "b": "Int"}
+
+
+def parse_capacity(text: str) -> dict:
+    """'Str (4/7), Dex (3/5), Int (1/6)' or '4/7 3/5 1/6' -> {'Str': (4, 7), ...}. {} if it can't tell."""
+    out = {}
+    named = re.findall(r"(Str|Dex|Int)\w*\D{0,6}?(\d+)\s*/\s*(\d+)", text or "", re.I)
+    if named:
+        for k, u, t in named:
+            out[k[:3].title()] = (int(u), int(t))
+        return out
+    pairs = re.findall(r"(\d+)\s*/\s*(\d+)", text or "")
+    if len(pairs) == 3:
+        for k, (u, t) in zip(("Str", "Dex", "Int"), pairs):
+            out[k] = (int(u), int(t))
+    return out
+
+
+def capacity(build) -> dict:
+    ps = getattr(build, "player_stats", None) or {}
+    out = {}
+    for k in ("Str", "Dex", "Int"):
+        u, t = ps.get(f"Cap{k}Used"), ps.get(f"Cap{k}Max")
+        if u is not None and t is not None:
+            out[k] = (int(u), int(t))
+    return out
+
+
+def set_capacity(build, cap: dict):
+    for k in ("Str", "Dex", "Int"):
+        for suffix in ("Used", "Max"):
+            build.player_stats.pop(f"Cap{k}{suffix}", None)
+        if k in cap:
+            build.player_stats[f"Cap{k}Used"], build.player_stats[f"Cap{k}Max"] = cap[k]
+
+
+def capacity_text(build) -> str:
+    cap = capacity(build)
+    return "  ·  ".join(f"{k} {u}/{t}" for k, (u, t) in cap.items()) if cap else ""
+
+
+def capacity_note(sup: dict, build):
+    """(text, 'ok'|'full'|None) for whether there's room for this support's colour."""
+    stat = COLOUR_STAT.get(sup.get("color", ""))
+    cap = capacity(build) if build is not None else {}
+    if not stat:
+        return ("", None)
+    if stat not in cap:
+        return (stat, None)
+    u, t = cap[stat]
+    if u >= t:
+        return (f"{stat} full ({u}/{t})", "full")
+    return (f"{stat} {u}/{t}: room for {t - u}", "ok")

@@ -4,7 +4,9 @@ The corner and skull art carries its own copy of the title bar and frame mouldin
 match the 1-pixel edge strips the window stretches between them (a slightly different glow and grain).
 That shows as a faint box where each piece ends, more so once the pieces are recoloured. This fades the
 last stretch of each piece, inside the edge strip's rows or columns only, into exactly what the strip
-shows there, so the piece ends on the strip's own pixels and there's no line.
+shows there, so the piece ends on the strip's own pixels and there's no line. The skull pieces also fade
+to transparent at their ends on the bar's rows, so they melt into whatever is under them (the plain bar,
+or a corner piece on a narrow window like the quick menu).
 
     py tools/blend_frame_ends.py <frame art dir> [band]
 
@@ -102,9 +104,26 @@ def run(d, band=0.3):
             # crest row r sits on window row (edge - anchor_y + r): top strip row r + m - anchor_y,
             # bottom strip row r + strip height - anchor_y - m
             off = (m - anc) if stem == "crest_top" else (strip.shape[0] - anc - m)
-            xs = np.abs(np.arange(w)[None, :] - (w - 1) / 2) / ((w - 1) / 2)   # 0 centre, 1 at both ends
-            wgt = smooth((xs - (1 - band)) / band) * np.ones((h, 1))
-            a = _blend(a, _row_ref(strip, off, h, w), wgt)
+            # The skull piece's copy of the bar can stop short of the image's edges (transparent margin),
+            # so measure each row from the centre to where that row's opaque pixels end.
+            wgt = np.zeros((h, w))
+            cols = np.arange(w)
+            for r in range(h):
+                opaque = np.nonzero(a[r, :, 3] > 0)[0]
+                if len(opaque) < 3:
+                    continue
+                lo, hi = opaque.min(), opaque.max()
+                mid = (lo + hi) / 2
+                half = max(1.0, (hi - lo) / 2)
+                xs = np.abs(cols - mid) / half                                # 0 centre, 1 at this row's ends
+                wgt[r] = smooth((xs - (1 - band)) / band)
+            ref = _row_ref(strip, off, h, w)
+            a = _blend(a, ref, wgt)
+            # On a narrow window the skull's ends can sit over a corner piece instead of the plain bar, so
+            # matching the bar isn't enough there: also fade the skull's copy of the bar out to transparent
+            # at its ends (only on the bar's rows), so whatever is underneath shows through.
+            on_bar = (ref[..., 3] > 0).astype(float)
+            a[..., 3] = a[..., 3] * (1 - wgt * on_bar)
             _save(p, a)
 
 

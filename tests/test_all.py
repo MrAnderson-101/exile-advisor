@@ -675,5 +675,33 @@ _lk = dict(_gm.links("Sniper's Mark"))
 check("guide links for a skill", _lk["poe2db"].endswith("Sniper%27s_Mark")
       and _lk["Mobalytics gem page"].endswith("/snipers-mark") and "maxroll.gg" in _lk["Maxroll guides"])
 
+check("skills from items can be found and added", "Arctic Cyclone" in _gm.search("arctic")
+      and "Sword Slash" in _gm.search("sword slash"))
+_bi = mike(32)
+check("adding a skill from an item works", _gm.add_skill(_bi, "Warmth") and "Warmth" in _bi.gems["skills"])
+check("skills from items are never suggested as cuts",
+      all(_gm.find(r["name"])[1]["tier"] for r in _gm.cut_options(20, "skill", _bi, limit=50)["now"]))
+
+check("support capacity from the Skills panel's wording", _gm.parse_capacity("Str (4/7), Dex (3/5), Int (1/6)")
+      == {"Str": (4, 7), "Dex": (3, 5), "Int": (1, 6)} and _gm.parse_capacity("4/7 3/5 1/6")["Int"] == (1, 6))
+_bc = mike(32)
+_gm.set_capacity(_bc, {"Str": (7, 7), "Dex": (1, 5), "Int": (0, 6)})
+_sc = _gm.supports_for("Lightning Arrow", _bc, limit=20)
+check("full colour flagged and ranked down", all(r["cap_state"] != "full" for r in _sc[:3])
+      and all(r["cap_state"] == "full" for r in _sc if r["attr"] == "Str"))
+check("capacity survives saving", e.Build.from_json(_bc.to_json()).player_stats.get("CapStrMax") == 7)
+try:
+    import exile_advisor as _ea2
+    check("class families match", _ea2.same_class("Deadeye", "Ranger") and not _ea2.same_class("Deadeye", "Duelist"))
+except ImportError:
+    pass
+
+check("no poe.ninja links anywhere", not any("ninja" in u for _l, u in _gm.links("Lightning Arrow")))
+try:
+    e.fetch_pob_link("https://poe.ninja/poe2/pob/abc")
+    check("only pobb.in links are fetched", False)
+except ValueError:
+    check("only pobb.in links are fetched", True)
+
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

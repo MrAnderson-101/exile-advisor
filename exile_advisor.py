@@ -71,7 +71,7 @@ GAME_SHORT = "PoE2"
 GAME_NAME = "Path of Exile 2"
 # Settings that belong to one game (each game keeps its own); everything else (size, theme, keys, overlay
 # places) is shared.
-GAME_KEYS = {"log_path": "", "base_filter": "", "extra_bases": "", "min_ilvl": 1, "f_base": None, "f_strict": None,
+GAME_KEYS = {"characters": None, "current_char": None, "log_path": "", "base_filter": "", "extra_bases": "", "min_ilvl": 1, "f_base": None, "f_strict": None,
              "f_style": None, "f_theme": None, "search_preset": None, "custom_search": None, "ns_checked": None,
              "weights_locked": None, "level_override": None}
 SETUP_MINUTES = 30
@@ -85,7 +85,7 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.12.0-beta"
+VERSION = "1.13.0-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
@@ -105,6 +105,21 @@ def set_game(game, frame_style=None):
     eng.GAME = GAME
     lf.set_game(GAME)
     set_frame_style(frame_style or GAME)
+
+
+ASCENDANCY_BASE = {
+    "Deadeye": "Ranger", "Pathfinder": "Ranger", "Amazon": "Huntress", "Ritualist": "Huntress",
+    "Titan": "Warrior", "Warbringer": "Warrior", "Smith of Kitava": "Warrior",
+    "Stormweaver": "Sorceress", "Chronomancer": "Sorceress", "Disciple of Varashta": "Sorceress",
+    "Infernalist": "Witch", "Blood Mage": "Witch", "Lich": "Witch", "Abyssal Lich": "Witch",
+    "Witchhunter": "Mercenary", "Gemling Legionnaire": "Mercenary", "Tactician": "Mercenary",
+    "Invoker": "Monk", "Acolyte of Chayula": "Monk", "Oracle": "Druid", "Shaman": "Druid"}
+
+
+def same_class(a, b):
+    """Same character class family ('Deadeye' and 'Ranger' match). Unknown ascendancies only match by name."""
+    base = lambda c: ASCENDANCY_BASE.get((c or "").strip(), (c or "").strip())  # noqa: E731
+    return base(a).lower() == base(b).lower()
 
 
 def split_game_settings(settings, game):
@@ -675,12 +690,19 @@ def gem_skill_lines(name, build):
     if sups:
         out.append("---")
         out.append(("Best supports, best first", GOLD, True))
+        ct = gems.capacity_text(build) if build is not None else ""
+        out.append((f"Your support capacity: {ct}" if ct else
+                    "Tip: type your Support Gem Capacity (top of the Skills panel, G) on My gear → Advanced, "
+                    "and I'll steer picks to colours you have room for.", DIM))
         for i, r in enumerate(sups, 1):
             tiers = " / ".join(f"{nm.split()[-1] if nm != r['family'] else nm} (lvl {t})" for t, nm in r["tiers"]) \
                 if len(r["tiers"]) > 1 else f"Uncut Support level {r['tier']}"
             badge = "★ Game's pick" if r["recommended"] else "✔ Works"
-            out.append((f"{i}. {r['family'] if len(r['tiers']) > 1 else r['name']}  ·  {tiers}  ·  {badge}",
+            attr = f"  ·  {r['attr']}" if r.get("attr") else ""
+            out.append((f"{i}. {r['family'] if len(r['tiers']) > 1 else r['name']}  ·  {tiers}{attr}  ·  {badge}",
                         TEXT, i == 1, r["name"]))
+            if r.get("cap_state") == "full":
+                out.append((f"     no room: {r['capacity']}", WARN))
             if r["why"]:
                 out.append(("     " + r["why"], DIM))
             for c in r["costs"][:1]:
@@ -739,7 +761,7 @@ def gem_plan_lines(name, build):
                 "The game's Build Planner can import it.", DIM))
     out.append("---")
     out.append((f"Proven builds with {p['main']} (opens your browser)", GOLD, True))
-    for label, url in gems.links(p["main"])[:3]:
+    for label, url in gems.links(p["main"])[:2]:
         out.append(("  ↗ " + label, MOD_BLUE, False, url))
     return out
 
@@ -1975,6 +1997,10 @@ class App:
         set_game(game, "bronze" if self.settings.get("classic_frame") else None)
         split_game_settings(self.settings, GAME)
         self.settings["last_game"] = GAME
+        cur, chars = self.settings.get("current_char"), self.settings.get("characters") or {}
+        if cur and cur in chars:
+            global BUILD_PATH
+            BUILD_PATH = os.path.join(APP_DIR, chars[cur])
         root.title(f"Exile Advisor {VERSION} - {GAME_SHORT}")
         try:
             guide.SEARCH_LIMIT = max(30, min(250, int(self.settings.get("search_limit", 50))))
@@ -2135,6 +2161,7 @@ class App:
             elif kind == "area":
                 self._enter_area(ev[1])
             elif kind == "level":
+                self._seen_character(ev[1], ev[2])
                 self.char_name = ev[1]
                 self.session.on_level(ev[3])
             elif kind == "death":
@@ -2397,6 +2424,18 @@ class App:
         # --- My gear tab: the gear list first; everything else tucked under Advanced
         bt = ttk.Frame(nb, padding=8)
         nb.add(bt, text="My gear")
+        crow = ttk.Frame(bt); crow.pack(fill="x", pady=(0, 6))
+        ttk.Label(crow, text="Character:").pack(side="left")
+        self.char_var = tk.StringVar()
+        self.char_cb = ttk.Combobox(crow, textvariable=self.char_var, state="readonly", width=30)
+        self.char_cb.pack(side="left", padx=6)
+        self.char_cb.bind("<<ComboboxSelected>>", lambda e: (
+            self.char_var.get() in (self.settings.get("characters") or {})
+            and self.char_var.get() != self.settings.get("current_char")
+            and self._switch_character(self.char_var.get())))
+        ttk.Label(crow, text="Each character keeps its own gear, skills and stats. Switches by itself when the "
+                             "game log shows you on another character.", style="Dim.TLabel").pack(side="left")
+        self._chars_refresh()
         grow = ttk.Frame(bt); grow.pack(fill="x")
         ttk.Label(grow, text="What you're wearing", style="Gold.TLabel").pack(side="left")
         ttk.Button(grow, text="Remove selected", command=self._remove_slot).pack(side="right")
@@ -2445,14 +2484,18 @@ class App:
             ttk.Entry(st, textvariable=var, width=8).grid(row=1, column=i, padx=4, sticky="w")
             self.stat_vars[key] = var
         extra = [("Unspent passive points", "unspent", val("UnspentPoints")),
-                 ("Spare Spirit (top of Skills)", "spirit", val("SpareSpirit"))]
+                 ("Spare Spirit (top of Skills)", "spirit", val("SpareSpirit")),
+                 ("Support capacity, e.g. 4/7 3/5 1/6", "capacity",
+                  " ".join(f"{u}/{t}" for u, t in gems.capacity(self.build).values()) if self.build else "")]
         for i, (lab, key, v) in enumerate(extra):
             ttk.Label(st, text=lab).grid(row=2, column=i * 2, columnspan=2, padx=4, pady=(6, 0), sticky="w")
             var = tk.StringVar(value=v)
-            ttk.Entry(st, textvariable=var, width=8).grid(row=3, column=i * 2, padx=4, sticky="w")
+            ttk.Entry(st, textvariable=var, width=14 if key == "capacity" else 8).grid(
+                row=3, column=i * 2, columnspan=2 if key == "capacity" else 1, padx=4, sticky="w")
             self.stat_vars[key] = var
-        ttk.Label(st, text="These power 'What do I do now?' (Ctrl+Shift+E).", style="Dim.TLabel").grid(
-            row=3, column=4, columnspan=4, sticky="w")
+        ttk.Label(st, text="These power 'What do I do now?' (Ctrl+Shift+E) and the Skills & Builds tab. "
+                           "Capacity is Str Dex Int, as shown at the top of the game's Skills panel (G).",
+                  style="Dim.TLabel", wraplength=px(420)).grid(row=3, column=6, columnspan=4, sticky="w")
         ttk.Button(st, text="Save stats", command=self._save_stats).grid(row=1, column=len(fields), padx=8)
 
         # PoB import, kept for guide builds
@@ -3913,6 +3956,10 @@ class App:
                 if info:
                     info["_path"] = path
                 self._log_cache = (key[0] if key else None, key[1] if key else None, info)
+        if info and info.get("name") and self._seen_character(info["name"], info.get("cls", "")):
+            if self.build:
+                self._update_from_log()          # now for the character you're playing
+            return
         p = b.profile if b.profile else {"auto": True}
         if info:
             if info.get("area") and info["area"] != self.area and not self.settings.get("watch_log", True):
@@ -4236,6 +4283,12 @@ class App:
                 b.player_stats.pop(pob, None)
             else:
                 b.player_stats[pob] = v
+        if "capacity" in self.stat_vars:
+            raw = self.stat_vars["capacity"].get().strip()
+            cap = gems.parse_capacity(raw)
+            if raw and not cap:
+                self._flash("Support capacity: type it like 4/7 3/5 1/6 (Str Dex Int)")
+            gems.set_capacity(b, cap)
         if num("level"):
             b.profile = {**(b.profile or {"auto": True}), "level_source": "entered"}
         b.name = f"My character lvl {b.level}"
@@ -4425,6 +4478,75 @@ class App:
         self.session.on_check(v.label, v.pct, item.display)
         if not self.dashboard.visible:   # panel open = it updates there, no extra popup
             self.overlay.show(item, v)
+
+    # ---------------- one setup per character
+    def _seen_character(self, name, cls=""):
+        """The game log names the character you're playing. A different one than before: switch to its own
+        gear, skills and stats. True if it switched."""
+        if not name:
+            return False
+        chars = self.settings.setdefault("characters", {})
+        if name == self.settings.get("current_char"):
+            return False
+        if not chars:
+            # The first time: does the gear saved so far belong to this character? (Same class family, or
+            # nothing to tell.) If not, keep it under the old class name and start this one fresh.
+            bcls = (self.build.char_class if self.build else "") or ""
+            if not self.build or not self.build.slots or not bcls or not cls or same_class(bcls, cls):
+                chars[name] = os.path.basename(BUILD_PATH)
+                self.settings["current_char"] = name
+                self._save_settings()
+                return False
+            chars[f"{bcls} (before {name})"] = os.path.basename(BUILD_PATH)
+        self._switch_character(name, cls)
+        return True
+
+    def _switch_character(self, name, cls=""):
+        global BUILD_PATH
+        if self.build:
+            eng.save_build(self.build, BUILD_PATH)
+        chars = self.settings.setdefault("characters", {})
+        if name not in chars and cls:
+            # gear kept from before we knew names ("Deadeye (before X)"): it's this character's if the class fits
+            for k in list(chars):
+                m = re.match(r"(.+) \(before .+\)$", k)
+                if m and same_class(m.group(1), cls):
+                    chars = {(name if kk == k else kk): v for kk, v in chars.items()}
+                    self.settings["characters"] = chars
+                    break
+        if name not in chars:
+            slug = re.sub(r"[^A-Za-z0-9]+", "_", name).strip("_")[:40] or "character"
+            chars[name] = f"{'build' if GAME == 'poe2' else 'build_poe1'}_{slug}.json"
+        BUILD_PATH = os.path.join(APP_DIR, chars[name])
+        try:
+            self.build = eng.load_build(BUILD_PATH) if os.path.isfile(BUILD_PATH) else None
+        except Exception:
+            self.build = None
+        fresh = self.build is None
+        if self.build:
+            self._dedupe_slots()
+        self.undo_stack = []
+        self.settings["current_char"] = name
+        self._save_settings()
+        self._refresh_build_view()
+        self._skills_refresh()
+        if getattr(self, "skill_txt", None) is not None:
+            main = self.build.gems.get("main_skill") if self.build else ""
+            if main:
+                self._skills_show(main)
+            else:
+                self._skills_render("Skills", [("Ctrl+C your main skill gem in game, or find it on the left.", DIM)])
+        self._chars_refresh()
+        self._flash(f"Now on {name}: " + ("a new character, Ctrl+C your gear to start" if fresh
+                                           else "their own gear and skills"))
+
+    def _chars_refresh(self):
+        cb = getattr(self, "char_cb", None)
+        if cb is None:
+            return
+        names = list((self.settings.get("characters") or {}).keys())
+        cb.configure(values=names or ["(appears once the game log names you)"])
+        self.char_var.set(self.settings.get("current_char") or (names[0] if names else ""))
 
     def _handle_gem(self, g_):
         """Ctrl+C on a gem: an Uncut Gem -> what to cut it into; a skill gem -> its best supports (and it's
@@ -4742,6 +4864,9 @@ what to look for. It updates whenever you capture gear."""),
 
 ("Skill gems: supports and what to cut (PoE2)", """
 Ctrl+C a skill gem in game: you get its best supports, best first, and it's added to Skills & Builds → My skills.
+In the game's Skills panel (G), hover the round gem icon at the left of a skill and press Ctrl+C. Skills
+whose icon is crossed swords come from your weapon or another item, not a gem, so they can't be copied:
+find them on the Skills & Builds tab and click Add.
 The first damage skill you copy becomes your main skill (★ Main changes it).
 
 Ctrl+C an Uncut Skill, Spirit or Support Gem BEFORE you cut it: you get what to cut it into for your
@@ -4750,13 +4875,24 @@ build, and anything worth waiting for at a higher level. Copying never cuts a ge
 Supports are only suggested if the game's own rules let them support that skill. "The game recommends
 it" means the game itself lists it for that skill. Trade-offs (like "less damage after chaining") are
 shown so you can judge. Labels: "✔ Works" = the game's rules allow it; "★ Game's pick" = GGG lists
-it for that skill. For proven builds, each skill links to Maxroll, Mobalytics and poe.ninja's ladder
+it for that skill. For proven builds, each skill links to Maxroll and Mobalytics guides
 (opens your browser).
 
 Skills & Builds tab → Plan a build around it: supports, a buff, a movement skill and a mark or curse that fit
 your weapon, the Spirit they need and the gear stats to look for. Click any name to open it.
 
+Support Gem Capacity: the top of the game's Skills panel shows e.g. "Str (4/7), Dex (3/5), Int (1/6)".
+Type it on My gear → Advanced (as 4/7 3/5 1/6) and supports of a colour you're full on are flagged and
+ranked down.
+
 Quick menu (Ctrl+Shift+E) → My skill's supports shows your main skill's card any time.
+"""),
+("Several characters", """
+Each character keeps its own gear, skills and stats. Exile Advisor switches by itself when the game log
+shows you on another character (it notices when you level up), and My gear → Character switches by hand.
+
+The first time, gear you saved before this existed stays with the class it was for, e.g.
+"Deadeye (before Swordy)", and goes back to that character when it shows up in the log.
 """),
 ("The quick menu and keys", """
 Ctrl+Shift+E opens a menu at your mouse. Click what you want:
@@ -4839,7 +4975,7 @@ What it reads: the clipboard once per Ctrl+C you press, the game's log
 Never the screen, never other programs, never your other files.
 Internet: GitHub once a day (NeverSink's filter and "is there a new
 Exile Advisor?"; both can be turned off), PyPI once on first start (the
-hotkey library), and pobb.in or poe.ninja only if you paste a Path of
+hotkey library), and pobb.in only if you paste a Path of
 Building link. Nothing else.
 Updates: only when you click Update now. It downloads from GitHub,
 checks the published checksum (refuses if it doesn't match), keeps a

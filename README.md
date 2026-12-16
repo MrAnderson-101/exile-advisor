@@ -71,12 +71,16 @@ It works out by itself:
 ## Skill gems (PoE2)
 Stop googling which supports go with which skill.
 
-- **Ctrl+C a skill gem:** its best supports, best first, with why each one fits and any trade-off (like *less damage after chaining*). The skill is added to your list on the **Skills & Builds** tab.
+- **Ctrl+C a skill gem:** its best supports, best first, with why each one fits and any trade-off (like *less damage after chaining*). The skill is added to your list on the **Skills & Builds** tab. In the game's Skills panel (G), hover the gem's round icon. Skills with a crossed-swords icon come from an item, not a gem: add those on the Skills & Builds tab.
 - **Ctrl+C an Uncut Gem before you cut it:** what to cut it into for *your* build (your weapon, your main skill's element, what you're missing, like a movement skill or a buff), plus anything worth waiting for at a higher level. Copying never cuts a gem.
 - **Plan a build around a skill:** its supports, a buff, a movement skill and a mark or curse that fit your weapon, the Spirit they reserve, and the gear stats to look for.
+- **Support Gem Capacity:** type what the top of the game's Skills panel shows (like `4/7 3/5 1/6`) and supports of a colour you're full on are flagged and ranked down.
 - **Skills & Builds tab:** look up any skill or support (filter by *Fits my weapon* or *Fits my main skill*), set your main skill, or type in an uncut gem's level to plan ahead. Buffs show whether they fit your spare Spirit.
 
-It only suggests supports the game's own rules allow on that skill, and puts the ones the game itself recommends first. Each support is labelled **✔ Works** (the game's rules allow it) or **★ Game's pick** (GGG lists it for that skill), so you know what a suggestion rests on. For proven builds, every skill links to Maxroll, Mobalytics and poe.ninja's ladder, opened in your own browser (Exile Advisor doesn't download those pages). The data comes straight from the game files (via RePoE, MIT) and is updated each patch. It's a starting point, not a damage calculator: for exact numbers, use Path of Building.
+It only suggests supports the game's own rules allow on that skill, and puts the ones the game itself recommends first. Each support is labelled **✔ Works** (the game's rules allow it) or **★ Game's pick** (GGG lists it for that skill), so you know what a suggestion rests on. For proven builds, every skill links to Maxroll and Mobalytics guides, opened in your own browser (Exile Advisor doesn't download those pages). The data comes straight from the game files (via RePoE, MIT) and is updated each patch. It's a starting point, not a damage calculator: for exact numbers, use Path of Building.
+
+## Several characters
+Each character keeps its own gear, skills and stats. Exile Advisor switches by itself when the game log shows you on another character, and you can switch by hand on **My gear → Character**.
 
 ## PoE1 and PoE2
 One download covers both games. Exile Advisor picks the game whose log was written last, which is the one you're playing, and switches when you change games. To fix it to one game, use **Settings → Game**.
@@ -141,7 +145,7 @@ It never changes game files or the game's settings.
 | When you make a loot filter, then once a day (Settings can turn this off) | GitHub (github.com) | Downloads NeverSink's filter and checks for a newer version |
 | Once a day (Settings can turn this off) | GitHub (api.github.com) | Checks this repo's Releases for a newer Exile Advisor and tells you if there is one |
 | Only when you click **Update now** | GitHub (github.com and its download servers) | Downloads that release's zip. See [Updating](#updating) |
-| Only if you paste a Path of Building link | pobb.in or poe.ninja | Fetches that build code |
+| Only if you paste a Path of Building link | pobb.in | Fetches that build code |
 
 That's the complete list. Links you click in the quick menu, on a Boss Card or on the Skills & Builds tab (the PoE shop, the community wiki, build guides) open in your own browser; Exile Advisor doesn't handle those pages. Like any web request, the sites above see your IP address.
 

@@ -4,6 +4,27 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.13.0-beta] - 2026-12-16
+
+### Added
+- **One setup per character:** each character keeps its own gear, skills and stats. It switches by itself
+  when the game log shows you on another character, or by hand on *My gear → Character*. Gear saved before
+  this stays with the class it was for and goes back to that character when it shows up.
+- **Support Gem Capacity (PoE2 1.0):** type what the top of the game's Skills panel shows (e.g. `4/7 3/5 1/6`)
+  on *My gear → Advanced*. Supports show their colour (Str/Dex/Int), and ones you have no room for are flagged
+  and ranked down, on cards, build plans and Uncut Support Gem advice.
+
+### Removed
+- Everything poe.ninja: the "poe.ninja ladder builds" link and loading Path of Building links from
+  poe.ninja (paste the build code instead, or use a pobb.in link). poe.ninja's builds data isn't meant for
+  third-party tools, so Exile Advisor leaves it alone.
+
+### Fixed
+- Skills that come from your weapon or another item (crossed-swords icon in the Skills panel, e.g. Sword Slash,
+  Warmth) can now be found and added on the Skills & Builds tab. They can't be copied in game.
+- Frames: the ends of every skull piece now blend into the bar exactly where each row ends, so there's no
+  line beside the skull at large sizes (seen on the quick menu). Applied to all three frame styles.
+
 ## [1.12.0-beta] - 2026-12-15
 
 ### Changed

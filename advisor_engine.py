@@ -531,13 +531,13 @@ def decode_pob_code(code: str) -> str:
 
 
 def fetch_pob_link(url: str) -> str:
-    """Supports pobb.in and poe.ninja/pob links by fetching their raw code."""
+    """Supports pobb.in links by fetching their raw code. Any other link: paste the build code itself."""
     url = url.strip().rstrip("/")
     m = re.match(r"https?://pobb\.in/(?:u/[^/]+/)?([\w-]+)", url)
-    if m:
-        url = f"https://pobb.in/{m.group(1)}/raw"
-    elif "poe.ninja/poe2/pob/" in url or "poe.ninja/pob/" in url:
-        url = url if url.endswith("/raw") else url + "/raw"
+    if not m:
+        raise ValueError("Only pobb.in links can be loaded. For other sites, copy the build code itself "
+                         "(Path of Building: Import/Export → Generate) and paste that.")
+    url = f"https://pobb.in/{m.group(1)}/raw"
     req = urllib.request.Request(url, headers={"User-Agent": "ExileAdvisor/1.0"})
     with urllib.request.urlopen(req, timeout=15) as r:
         return r.read().decode().strip()
