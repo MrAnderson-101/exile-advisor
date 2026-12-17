@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - "Castle War" is capitalised everywhere.
 - Quick menu → Cosmetics → *My cosmetics* opens the new tab.
 - Scrollbars match the theme.
+- **Backups now include everything that's yours:** every character's gear (PoE1 and PoE2, not just the
+  current one), your cosmetics checklist and your flagged items, in the daily backup and in *Back up my setup*.
 - Table rows and columns (prices, cosmetics) size themselves to the text, so nothing is cut off at high
   Windows display scaling or a bigger Size setting.
 - **Scrollbars you can grab** on the Tips and How to tabs, the Skills & Builds details, the flagged items,

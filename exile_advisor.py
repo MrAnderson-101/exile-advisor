@@ -3146,11 +3146,22 @@ class App:
                 self.ns_status.configure(text="NeverSink: updated today")
 
     # ---------------- backup / restore
-    BACKUP_FILES = ("build.json", "settings.json")
+    BACKUP_FILES = ("build.json", "settings.json", "cosmetics.json", "flagged_poe2.json")
+
+    @staticmethod
+    def _is_backup_name(n):
+        """Your own data: settings, every character's gear (both games), cosmetics and flagged items."""
+        return n in App.BACKUP_FILES or bool(re.fullmatch(r"build(_poe1)?(_[\w-]+)?\.json", n))
+
+    def _backup_names(self):
+        try:
+            return sorted(n for n in os.listdir(APP_DIR) if self._is_backup_name(n))
+        except OSError:
+            return []
 
     def _write_backup(self, path):
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-            for n in self.BACKUP_FILES:
+            for n in self._backup_names():
                 fp = os.path.join(APP_DIR, n)
                 if os.path.isfile(fp):
                     z.write(fp, n)
@@ -3180,8 +3191,8 @@ class App:
             log_error("tidy filter folder", str(e))
 
     def _auto_backup(self):
-        """A quiet daily copy of your gear and settings (keeps the last 7 days) in your data folder."""
-        if not os.path.isfile(BUILD_PATH):
+        """A quiet daily copy of your gear, settings and cosmetics (keeps the last 7 days) in your data folder."""
+        if not os.path.isfile(BUILD_PATH) and not os.path.isfile(COSMETICS_PATH):
             return
         try:
             bdir = os.path.join(APP_DIR, "backups")
@@ -3205,7 +3216,7 @@ class App:
         except OSError as e:
             messagebox.showerror("Exile Advisor", f"Couldn't save the backup:\n{e}")
             return
-        messagebox.showinfo("Exile Advisor", "Backed up your gear and settings.\n\n"
+        messagebox.showinfo("Exile Advisor", "Backed up your gear (every character), settings and cosmetics list.\n\n"
                             "To bring them back (new PC, Windows reinstall): Settings → Restore… and pick this file.")
 
     def _restore(self, path=None):
@@ -3220,7 +3231,7 @@ class App:
                 names = set(z.namelist())
                 if "exile_advisor_backup.txt" not in names:
                     raise ValueError("That isn't an Exile Advisor backup file.")
-                data = {n: z.read(n) for n in self.BACKUP_FILES if n in names}
+                data = {n: z.read(n) for n in names if self._is_backup_name(n)}
             new_settings = json.loads(data["settings.json"]) if "settings.json" in data else None
             if "build.json" in data:
                 json.loads(data["build.json"])          # make sure it's valid before replacing anything
@@ -3239,9 +3250,14 @@ class App:
         if self.build:
             self._dedupe_slots()
         self.undo_stack = []
+        if hasattr(self, "cos_tree"):
+            self.cos = cos.load(COSMETICS_PATH)
+            self._cos_fill()
+        self.flags = self._load_flags() if GAME == "poe2" else []
+        self._trade_fill_flags()
         self._refresh_build_view()
         self._arm_hotkey()
-        self._flash("Restored your gear and settings from the backup")
+        self._flash("Restored your gear, settings and cosmetics from the backup")
         return True
 
     def _preset_changed(self):

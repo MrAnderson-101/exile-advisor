@@ -839,5 +839,15 @@ check("tips: 1.0 ascendancies put your class first (Knight = Duelist, Martial Ar
 check("tips: no 'after launch' placeholders left", not any("after launch" in " ".join(map(str, c))
       for c in g.CLASS_OVERVIEWS) and not any("after launch" in t for _h, ts in g.STRATEGY for t in ts))
 
+try:
+    import exile_advisor as _ea3
+    _bn = _ea3.App._is_backup_name
+    check("backups keep every character (both games), cosmetics and flagged items, nothing else",
+          all(_bn(n) for n in ("build.json", "build_poe1.json", "build_deadeye_ranger.json", "build_poe1_scion.json",
+                               "settings.json", "cosmetics.json", "flagged_poe2.json"))
+          and not any(_bn(n) for n in ("error.log", "market_poe2.json", "build.json.tmp", "notes.txt")))
+except ImportError as _e:      # no Tk on this machine: the app can't be imported
+    print("  skip  backup names (", _e, ")")
+
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)
