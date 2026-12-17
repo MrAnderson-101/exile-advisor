@@ -4,6 +4,25 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.14.0-beta] - 2026-12-17
+
+### Added
+- **Crafting & selling (PoE2):** every Ctrl+C now reads each mod's tier (T1 = best), side (prefix/suffix) and
+  roll from the game's own data, no advanced copy needed. Items worth your time get a gold banner and a
+  crafting card:
+  - *Worth a price check:* 3+ top-tier mods buyers want.
+  - *Crafting project:* strong mods with room for more, or a strong magic start.
+  - *Crafting base:* a top base at item level 75+.
+  The card lists each mod's tier, the open prefix/suffix slots, what to do next in order (1.0 currencies and
+  omens) and a *Price check* link that opens the official trade site in your browser with a search for
+  items like yours.
+- Quick menu → *Crafting & selling*: the whole process, from spotting an item to selling it, plus gold
+  gambling. Also on the How to page.
+- Settings: turn the crafting flags off, *I play SSF* (no trade links, "keep it" instead of "sell it"), and
+  the trade league (default: Conquerors of Wraeclast).
+- Data: bases and mod tiers from the PoE2 1.0.0.5 game files (RePoE, MIT); trade site stat ids from
+  Exiled Exchange 2 (MIT).
+
 ## [1.13.0-beta] - 2026-12-16
 
 ### Added

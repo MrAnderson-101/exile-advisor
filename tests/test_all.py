@@ -703,5 +703,50 @@ try:
 except ValueError:
     check("only pobb.in links are fetched", True)
 
+# --- Crafting & Selling
+import advisor_craft as _cr  # noqa: E402
+_RES = """Item Class: Body Armours
+Rarity: Rare
+Doom Shell
+Thane Mail
+--------
+Armour: 900
+--------
+Item Level: 82
+--------
++112 to maximum Life
++45% to Fire Resistance
++41% to Cold Resistance
++38% to Lightning Resistance
+"""
+_ci = e.parse_game_item(_RES)
+_ca = _cr.assess(_ci)
+check("craft data loads (PoE2 1.0)", _cr.data_version().startswith("1.") and len(_cr.load()["mods"]) > 1000)
+check("mod tiers read from a plain Ctrl+C", [(m["tier"], m["side"]) for m in _ca["mods"]]
+      == [(7, "prefix"), (1, "suffix"), (1, "suffix"), (2, "suffix")], [(m["tier"], m["side"]) for m in _ca["mods"]])
+check("open slots counted", _ca["open_prefix"] == 2 and _ca["open_suffix"] == 0)
+check("three top resistances: price check", _ca["kind"] == "sell" and "price check" in _ca["headline"].lower())
+check("price check searches the trade site for the same base and mods",
+      _ca["trade_url"].startswith("https://www.pathofexile.com/trade2/search/poe2/") and "Thane%20Mail" in _ca["trade_url"]
+      and _ca["trade_url"].count("explicit.stat_") == 3)
+check("only prefixes open: Sinistral omen suggested", any("Sinistral" in st for st in _ca["steps"]))
+_ss = _cr.assess(_ci, ssf=True)
+check("SSF: keep it, no trade link", _ss["trade_url"] == "" and "keep" in _ss["headline"].lower())
+_wb = e.parse_game_item("Item Class: Body Armours\nRarity: Normal\nThane Mail\n--------\nItem Level: 82\n")
+check("top white base at high item level is a crafting base", _cr.assess(_wb)["kind"] == "base")
+_lo = e.parse_game_item("Item Class: Body Armours\nRarity: Normal\nThane Mail\n--------\nItem Level: 40\n")
+check("low item level isn't flagged", _cr.assess(_lo)["kind"] == "")
+_junk = e.parse_game_item(_RES.replace("+45% to Fire Resistance\n+41% to Cold Resistance\n+38% to Lightning "
+                                       "Resistance\n", "+12% to Fire Resistance\n"))
+check("weak rare isn't flagged", _cr.assess(_junk)["kind"] == "")
+_mg = e.parse_game_item("Item Class: Body Armours\nRarity: Magic\nHale Thane Mail of the Salamander\n--------\n"
+                        "Item Level: 82\n--------\n+225 to maximum Life\n+44% to Fire Resistance\n")
+_ma = _cr.assess(_mg)
+check("magic base inside its affixes found", _ma["base"] == "Thane Mail")
+check("two top mods on a magic item: crafting project with Regal next", _ma["kind"] == "craft"
+      and any(st.startswith("Regal") for st in _ma["steps"]))
+_hy = _cr._pattern("+(41-45)% to Fire Resistance")[0]
+check("mod text with game markup matches", bool(_hy.match("+43% to Fire Resistance")))
+
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

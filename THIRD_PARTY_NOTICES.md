@@ -13,12 +13,14 @@ https://github.com/boppreh/keyboard
 ## Exiled Exchange 2 (game-language data)
 `assets/i18n/*.json` (except `base_classes.json`) is built by `tools/build_translations.py` from the
 translated stat, item and item-text data in Exiled Exchange 2 (https://github.com/Kvan7/Exiled-Exchange-2),
-a fork of Awakened PoE Trade. MIT License, Copyright (c) 2020 Alexander Drozdov. Full licence:
-`assets/i18n/LICENSE-Exiled-Exchange-2.txt`.
+a fork of Awakened PoE Trade. Its trade site stat ids are also used in `assets/craft/poe2_craft.json` (built by
+`tools/build_craft_data.py`) for Price check links. MIT License, Copyright (c) 2020 Alexander Drozdov. Full licence:
+`assets/i18n/LICENSE-Exiled-Exchange-2.txt` (copy in `assets/craft/`).
 
 ## RePoE
-`assets/i18n/base_classes.json` and `assets/gems/poe2_gems.json` (skill and support gem data) are built from RePoE's PoE2 data export (https://github.com/repoe-fork/poe2).
-MIT License, Copyright (c) 2016 brather1ng. Full licence: `assets/i18n/LICENSE-RePoE.txt` (copy in `assets/gems/`).
+`assets/i18n/base_classes.json`, `assets/gems/poe2_gems.json` (skill and support gem data) and
+`assets/craft/poe2_craft.json` (bases and mod tiers) are built from RePoE's PoE2 data export (https://github.com/repoe-fork/poe2).
+MIT License, Copyright (c) 2016 brather1ng. Full licence: `assets/i18n/LICENSE-RePoE.txt` (copies in `assets/gems/` and `assets/craft/`).
 
 The game text inside these tables (stat wordings, item names) is from Path of Exile 2 and belongs to
 Grinding Gear Games.

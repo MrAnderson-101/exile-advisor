@@ -33,7 +33,8 @@ import advisor_bosses as bosses  # noqa: E402
 import advisor_update as upd  # noqa: E402
 import advisor_i18n as i18n  # noqa: E402
 import advisor_coach as coach
-import advisor_gems as gems  # noqa: E402
+import advisor_gems as gems
+import advisor_craft as craft  # noqa: E402
 
 try:
     import keyboard  # passive global hotkey listener (never sends keys)
@@ -85,7 +86,7 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.13.0-beta"
+VERSION = "1.14.0-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
@@ -600,6 +601,14 @@ class Overlay:
             w.attributes("-alpha", overlay_alpha(self.settings, floor=0.7))   # popup stays readable
         except tk.TclError:
             pass
+        flag = getattr(v, "craft_flag", None)
+        if flag:
+            # a glowing gold banner: this item is worth crafting or selling (details on the crafting card)
+            icon = "💰" if flag[0] == "sell" else "⚒"
+            ban = tk.Frame(b, bg=GOLD, padx=2, pady=2)
+            ban.pack(fill="x", padx=10, pady=(8, 0))
+            tk.Label(ban, text=f"{icon}  {flag[1]}", fg="#ffe9a8", bg="#4a3410", font=(F, 11, "bold"),
+                     wraplength=px(360), justify="center", padx=8, pady=4).pack(fill="x")
         tk.Label(b, text=v.headline, fg=COLORS.get(v.label, TEXT), bg=BG, justify="center",
                  wraplength=px(380), font=(F, 15, "bold")).pack(padx=12, pady=(8, 0))
         if v.summary:
@@ -627,7 +636,8 @@ class Overlay:
                 tk.Label(b, text="⚠ " + wa, fg=WARN, bg=BG, font=(F, 9, "bold"),
                          wraplength=px(380), justify="left").pack(padx=16, anchor="w")
         tk.Label(b, text="click to close", fg=FAINT, bg=BG, font=(F, 8)).pack(pady=(6, 2))
-        W, H = ow.finalize(item.display[:46], title_color=rarity_color(item), min_w=px(340), center=True)
+        W, H = ow.finalize(item.display[:46], title_color=GOLD if flag else rarity_color(item), min_w=px(340),
+                           center=True)
         # drag it anywhere to move it; a plain click closes it
         ow.enable_drag(lambda x, y: None, on_click=self.hide)
         w.update_idletasks()
@@ -724,6 +734,31 @@ def _no_urls(lines):
         out.append(ln)
     while out and (out[-1] == "---" or (out[-1][0] or "").startswith("Read more")):
         out.pop()
+    return out
+
+
+def craft_lines(cr):
+    """Card lines for a flagged item: why, each mod's tier, the steps."""
+    out = []
+    for r in cr["reasons"]:
+        out.append(("• " + r, TEXT))
+    if cr["mods"]:
+        out.append("---")
+        out.append(("Its mods (T1 = best tier)", GOLD, True))
+        for m in cr["mods"]:
+            if m["tier"]:
+                side = "P" if m["side"] == "prefix" else "S"
+                roll = f"  ·  rolled {round(100 * m['roll'])}% of range" if m.get("roll") is not None else ""
+                col = UP if m["tier"] <= 2 and m["valued"] else (TEXT if m["tier"] <= 3 else DIM)
+                out.append((f"{side} T{m['tier']}/{m['tiers']}  {m['line']}{roll}" + ("  (fractured)" if m["fractured"]
+                            else ""), col))
+            else:
+                out.append((f"?  {m['line']}", DIM))
+    if cr["steps"]:
+        out.append("---")
+        out.append(("What to do", GOLD, True))
+        for i, st in enumerate(cr["steps"], 1):
+            out.append((f"{i}. {st}", TEXT))
     return out
 
 
@@ -1210,6 +1245,7 @@ class QuickMenu:
 
     ITEMS = [("coach", "What do I do now?", "your next steps, best first"),
              ("gems", "My skill's supports", "best supports for your main skill"),
+             ("craftguide", "Crafting & selling", "spot it, craft it, price it, gamble"),
              ("goals", "Gear goals", "what to look for next"),
              ("panel", "Full breakdown", "last item checked, in detail"),
              ("hideall", "Hide / show overlays", "clean screen for a fight"),
@@ -1365,6 +1401,8 @@ class QuickMenu:
             a.show_coach()
         elif act == "gems":
             a.show_skill_card()
+        elif act == "craftguide":
+            a.show_craft_guide()
         elif act == "session":
             a.show_session()
         elif act == "update":
@@ -2650,6 +2688,21 @@ class App:
         ttk.Checkbutton(gr, text="Classic bronze frame", variable=self.classic_var,
                         command=lambda: (self.settings.__setitem__("classic_frame", self.classic_var.get()),
                                          self._save_settings(), self._restart())).pack(side="right")
+        cf = ttk.Frame(stf, padding=6); cf.pack(fill="x")
+        self.craft_var = tk.BooleanVar(value=self.settings.get("craft_alerts", True))
+        ttk.Checkbutton(cf, text="Flag items worth crafting or selling (PoE2)", variable=self.craft_var,
+                        command=lambda: (self.settings.__setitem__("craft_alerts", self.craft_var.get()),
+                                         self._save_settings())).pack(side="left")
+        self.ssf_var = tk.BooleanVar(value=self.settings.get("ssf", False))
+        ttk.Checkbutton(cf, text="I play SSF (no trading)", variable=self.ssf_var,
+                        command=lambda: (self.settings.__setitem__("ssf", self.ssf_var.get()),
+                                         self._save_settings())).pack(side="left", padx=12)
+        ttk.Label(cf, text="Trade league:").pack(side="left")
+        self.league_var = tk.StringVar(value=self.settings.get("trade_league") or craft.DEFAULT_LEAGUE)
+        le = ttk.Entry(cf, textvariable=self.league_var, width=24)
+        le.pack(side="left", padx=4)
+        le.bind("<FocusOut>", lambda e: (self.settings.__setitem__("trade_league", self.league_var.get().strip()),
+                                         self._save_settings()))
         ex4 = ttk.Frame(stf, padding=6); ex4.pack(fill="x")
         for i, (key, label) in enumerate((("watch_log", "Follow the game log as I play"),
                                           ("boss_cards", "Boss card when I enter a boss area"),
@@ -4474,10 +4527,44 @@ class App:
         if self.pending_tip:
             v.warnings.insert(0, self.pending_tip)
             self.pending_tip = None
+        cr = self._craft_check(item)
+        if cr:
+            v.craft_flag = (cr["kind"], cr["headline"])
         self.dashboard.record(item, v, self.build)
         self.session.on_check(v.label, v.pct, item.display)
         if not self.dashboard.visible:   # panel open = it updates there, no extra popup
             self.overlay.show(item, v)
+        if cr:
+            self._show_craft_card(item, cr)
+
+    # ---------------- Crafting & Selling
+    def _craft_check(self, item):
+        """Is this item worth crafting or selling? None if not (or if the alerts are off / PoE1)."""
+        if GAME != "poe2" or not self.settings.get("craft_alerts", True):
+            return None
+        try:
+            cr = craft.assess(item, ssf=self.settings.get("ssf", False),
+                              league=self.settings.get("trade_league") or craft.DEFAULT_LEAGUE)
+        except Exception:
+            import traceback
+            log_error("craft check", traceback.format_exc())
+            return None
+        return cr if cr.get("kind") else None
+
+    def _show_craft_card(self, item, cr):
+        self.card.show(item.display[:46], craft_lines(cr), sub=cr["headline"], secs=60,
+                       link=("💰 Price check on the trade site (opens your browser)", cr["trade_url"])
+                       if cr.get("trade_url") else None)
+
+    def show_craft_guide(self):
+        lines = []
+        for head, body in craft.GUIDE:
+            if lines:
+                lines.append("---")
+            lines.append((head, GOLD, True))
+            for ln in body:
+                lines.append((ln, TEXT))
+        self.card.show("Crafting & selling", lines, sub="spot it, craft it, price it, gamble", secs=120)
 
     # ---------------- one setup per character
     def _seen_character(self, name, cls=""):
@@ -4893,6 +4980,27 @@ shows you on another character (it notices when you level up), and My gear → C
 
 The first time, gear you saved before this existed stays with the class it was for, e.g.
 "Deadeye (before Swordy)", and goes back to that character when it shows up in the log.
+"""),
+("Crafting & selling (PoE2)", """
+Ctrl+C items as you loot. Exile Advisor reads each mod's tier (T1 = best) from the game's own data and
+puts a gold banner on items worth your time, with a crafting card beside it:
+  💰 Worth a price check: 3+ top-tier mods buyers want. Don't craft on it first.
+  ⚒ Crafting project: strong mods with room for more, or a strong magic start.
+  ⚒ Crafting base: a top base with item level 75+ (81+ rolls the very best tiers).
+
+The card lists every mod's tier and side (P = prefix, S = suffix), what to do next in order, and a Price
+check link that opens the official trade site with a search for items like yours.
+
+Crafting order: Transmutation → Augmentation → (check the two mods) → Regal → Exalted Orbs, with Omens
+of Sinistral/Dextral Exaltation to pick prefix or suffix. Annulment removes a bad mod, a Fracturing Orb
+locks a good one, a Divine Orb rerolls the numbers. Vaal Orb last, if at all.
+
+Gambling: each town's gambler sells unidentified items of random rarity for gold. What you can gamble is
+limited by unique monsters killed in the current act. Rings, amulets and wands are the popular gambles.
+Ctrl+C what you get.
+
+Quick menu → Crafting & selling shows the whole guide. Settings: turn the flags off, mark yourself SSF
+(no trade links, "keep it" instead of "sell it"), or change the trade league.
 """),
 ("The quick menu and keys", """
 Ctrl+Shift+E opens a menu at your mouse. Click what you want:

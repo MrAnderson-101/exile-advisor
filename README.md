@@ -79,6 +79,17 @@ Stop googling which supports go with which skill.
 
 It only suggests supports the game's own rules allow on that skill, and puts the ones the game itself recommends first. Each support is labelled **✔ Works** (the game's rules allow it) or **★ Game's pick** (GGG lists it for that skill), so you know what a suggestion rests on. For proven builds, every skill links to Maxroll and Mobalytics guides, opened in your own browser (Exile Advisor doesn't download those pages). The data comes straight from the game files (via RePoE, MIT) and is updated each patch. It's a starting point, not a damage calculator: for exact numbers, use Path of Building.
 
+## Crafting & selling (PoE2)
+Ctrl+C items as you loot and Exile Advisor reads every mod's **tier** (T1 = best) from the game's own data, no advanced copy needed. Items worth your time get a **gold banner** and a crafting card:
+
+- **💰 Worth a price check:** 3 or more top-tier mods buyers want. Don't craft on it first.
+- **⚒ Crafting project:** strong mods with room for more, or a strong magic start.
+- **⚒ Crafting base:** a top base at item level 75+ (81+ rolls the very best tiers).
+
+The card lists each mod's tier and side (prefix/suffix), how well it rolled, what to do next in order (Transmutation → Augmentation → Regal → Exalted Orbs with Sinistral/Dextral omens, Annulment, Fracturing, Divine), and a **Price check** link that opens the official trade site with a search for items like yours. **Quick menu → Crafting & selling** has the whole guide, including gold gambling. Playing SSF? *Settings → I play SSF* drops the trade links and says "keep it" instead.
+
+Exile Advisor never contacts the trade site: the Price check link opens in your own browser, where you see the prices.
+
 ## Several characters
 Each character keeps its own gear, skills and stats. Exile Advisor switches by itself when the game log shows you on another character, and you can switch by hand on **My gear → Character**.
 
@@ -147,7 +158,7 @@ It never changes game files or the game's settings.
 | Only when you click **Update now** | GitHub (github.com and its download servers) | Downloads that release's zip. See [Updating](#updating) |
 | Only if you paste a Path of Building link | pobb.in | Fetches that build code |
 
-That's the complete list. Links you click in the quick menu, on a Boss Card or on the Skills & Builds tab (the PoE shop, the community wiki, build guides) open in your own browser; Exile Advisor doesn't handle those pages. Like any web request, the sites above see your IP address.
+That's the complete list. Links you click in the quick menu, on a Boss Card, on the Skills & Builds tab or on a crafting card (the PoE shop, the community wiki, build guides, the official trade site) open in your own browser; Exile Advisor doesn't handle those pages. Like any web request, the sites above see your IP address.
 
 **No accounts, no tracking.** No analytics, no telemetry, no ads, no sign-in. It never asks for your Path of Exile password, session or `POESESSID`, and it never talks to GGG's servers. Nothing leaves your PC unless you choose to share it, for example by copying Self-check results into a bug report.
 
