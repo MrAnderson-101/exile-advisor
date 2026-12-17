@@ -230,7 +230,8 @@ def slot_goals(build) -> dict:
                                         "Two Hand Maces", "Crossbows", "Spears"}:
                 continue   # two-handers / bows: off-hand may not apply
         it = build.slots.get(s)
-        possible = QUIVER_STATS if (it and it.item_class == "Quivers") else SLOT_STATS.get(s, [])
+        possible = (QUIVER_STATS if (it and it.item_class == "Quivers") else
+                    SLOT_STATS["Weapon 1"] if (it and it.item_class in eng.WEAPON_CLASSES) else SLOT_STATS.get(s, []))
         ranked = sorted((k for k in possible if w.get(k, 0) > 0.25), key=lambda k: -w.get(k, 0))
         # missing resists jump to the front on res-friendly slots
         if s in RES_FRIENDLY and res_short and any(r[0] in possible for r in res_short):

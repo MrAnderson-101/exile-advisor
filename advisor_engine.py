@@ -222,6 +222,28 @@ WEAPON_CLASSES = {
 }
 for _w in WEAPON_CLASSES:
     CLASS_TO_SLOTS[_w] = ["Weapon 1"]
+# One-handed weapons can also go in the other hand (dual wielding: two swords, sword and dagger...)
+ONE_HANDED_WEAPONS = {"One Hand Maces", "One Hand Swords", "One Hand Axes", "Daggers", "Claws", "Flails",
+                      "Spears", "Wands", "Sceptres"}
+
+
+def dual_wielding(build) -> bool:
+    """A weapon is saved in the off-hand slot."""
+    w2 = build.slots.get("Weapon 2") if build else None
+    return bool(w2 and w2.item_class in WEAPON_CLASSES)
+
+
+def slots_for(build, it, wearing=False) -> list:
+    """The slots an item can go in for this build. A one-handed weapon can be your off-hand weapon when you
+    dual wield, or (wearing=True: you said you're wearing it) when your main hand is one-handed too and your
+    off-hand is empty."""
+    base = CLASS_TO_SLOTS.get(it.item_class, [])
+    if it.item_class in ONE_HANDED_WEAPONS and build is not None:
+        w1, w2 = build.slots.get("Weapon 1"), build.slots.get("Weapon 2")
+        if dual_wielding(build) or (wearing and w1 is not None and w1.item_class in ONE_HANDED_WEAPONS
+                                    and w2 is None):
+            return ["Weapon 1", "Weapon 2"]
+    return base
 
 RES_KEYS = {"fire_res": "FireResist", "cold_res": "ColdResist",
             "lightning_res": "LightningResist", "chaos_res": "ChaosResist"}
@@ -657,7 +679,7 @@ def evaluate(it: Item, build: Build | None) -> Verdict:
         sc = score_item(it, build.weights if build else BASE_WEIGHTS)
         return Verdict("INFO", f"Score {sc}", None, [], [], ["Capture your gear first (Build tab → Start capturing gear) to compare"])
 
-    slots = CLASS_TO_SLOTS.get(it.item_class, [])
+    slots = slots_for(build, it)
     if not slots:
         return Verdict("INFO", f"{it.item_class}: not a gear slot I compare", None, [], [], [])
     if it.item_class in ("Life Flasks", "Mana Flasks", "Charms") and GAME == "poe2":
@@ -813,8 +835,8 @@ def load_build(path: str) -> Build:
 # Own gear capture (no Path of Building needed)
 # ---------------------------------------------------------------------------
 def weakest_slot(build: Build, it: Item) -> str | None:
-    """The slot a new item would replace (the weaker ring, etc.)."""
-    slots = CLASS_TO_SLOTS.get(it.item_class)
+    """The slot a new item would replace (the weaker ring, the weaker of two weapons, etc.)."""
+    slots = slots_for(build, it)
     if not slots:
         return None
     best, best_sc = None, None
@@ -828,10 +850,19 @@ def weakest_slot(build: Build, it: Item) -> str | None:
 
 def capture_slot(build: Build, it: Item) -> str | None:
     """Pick the slot a Ctrl+C'd equipped item belongs to and store it."""
-    slots = CLASS_TO_SLOTS.get(it.item_class)
+    slots = slots_for(build, it, wearing=True)
     if not slots:
         return None
-    if it.item_class == "Rings":
+    if "Weapon 2" in slots and it.item_class in ONE_HANDED_WEAPONS:
+        # dual wielding: main hand first, then the off hand; the same weapon again just refreshes its slot
+        w1 = build.slots.get("Weapon 1")
+        if w1 is None:
+            slot = "Weapon 1"
+        elif w1.mod_lines == it.mod_lines and w1.name == it.name:
+            slot = "Weapon 1"
+        else:
+            slot = "Weapon 2"
+    elif it.item_class == "Rings":
         if "Ring 1" not in build.slots:
             slot = "Ring 1"
         elif "Ring 2" not in build.slots:

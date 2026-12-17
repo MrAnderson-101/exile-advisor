@@ -849,5 +849,28 @@ try:
 except ImportError as _e:      # no Tk on this machine: the app can't be imported
     print("  skip  backup names (", _e, ")")
 
+# --- Issue #1: dual wielding (two shortswords) fills Weapon 2
+def _sword(name, phys, speed="1.55"):
+    return e.parse_game_item(f"Item Class: One Hand Swords\nRarity: Rare\n{name}\nShortsword\n--------\n"
+                             f"Physical Damage: {phys}\nAttacks per Second: {speed}\n--------\nItem Level: 20\n"
+                             "--------\n+10 to maximum Life\n")
+_dw = e.Build()
+e.capture_slot(_dw, _sword("Gale Edge", "6-11"))
+_s2 = e.capture_slot(_dw, _sword("Storm Fang", "7-12"))
+check("dual wield: a second one-handed weapon you wear goes in Weapon 2, Weapon 1 kept",
+      _s2 == "Weapon 2" and _dw.slots["Weapon 1"].name == "Gale Edge" and _dw.slots["Weapon 2"].name == "Storm Fang")
+check("dual wield: the same main-hand weapon again just refreshes Weapon 1",
+      e.capture_slot(_dw, _sword("Gale Edge", "6-11")) == "Weapon 1" and _dw.slots["Weapon 2"].name == "Storm Fang")
+check("dual wield: a new sword is compared against the weaker of your two",
+      e.slots_for(_dw, _sword("X", "1-2")) == ["Weapon 1", "Weapon 2"] and e.weakest_slot(_dw, _sword("X", "1-2"))
+      in ("Weapon 1", "Weapon 2"))
+_one = e.Build(); e.capture_slot(_one, _sword("Gale Edge", "6-11"))
+check("one sword and nothing else: a plain check doesn't assume dual wielding",
+      e.slots_for(_one, _sword("Y", "5-9")) == ["Weapon 1"]
+      and e.slots_for(_one, _sword("Y", "5-9"), wearing=True) == ["Weapon 1", "Weapon 2"])
+check("two-handed weapons never go in the off hand",
+      e.slots_for(_dw, e.parse_game_item("Item Class: Bows\nRarity: Normal\nShortbow\n--------\nItem Level: 5\n"))
+      == ["Weapon 1"])
+
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

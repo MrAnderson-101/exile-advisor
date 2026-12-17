@@ -91,7 +91,7 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.17.0-beta"
+VERSION = "1.17.1-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
@@ -3961,7 +3961,7 @@ class App:
         if not item.identified:
             self._flash("That item is unidentified - can't save it as gear")
             return
-        slots = eng.CLASS_TO_SLOTS.get(item.item_class, [])
+        slots = eng.slots_for(b, item, wearing=True)
         before = {s: b.slots.get(s) for s in slots}
         slot = eng.capture_slot(b, item)
         if slot is None:
@@ -4004,7 +4004,7 @@ class App:
             v = eng.Verdict("INFO", f"Already saved as your {slot}", None, [], [], ["Up to date."])
             self.overlay.show(item, v)
             return
-        if self._slot_empty_for(item):
+        if self._slot_empty_for(item, wearing=True):
             self._capture(item)
             return
         self._equip(item, note="Saved with Ctrl+Alt+C. Wrong slot or item? Undo it on the My gear tab.")
@@ -4061,8 +4061,14 @@ class App:
         # Any empty gear slot gets filled by the next matching item you copy.
         return self._gear_count() < 10
 
-    def _slot_empty_for(self, item):
-        slots = eng.CLASS_TO_SLOTS.get(item.item_class, [])
+    def _slot_empty_for(self, item, wearing=False):
+        """Is there an empty slot this item would fill? wearing=True (Ctrl+Alt+C, "I'm wearing this") lets a
+        one-handed weapon fill an empty off hand; a plain Ctrl+C only does that for the same weapon type."""
+        slots = eng.slots_for(self.build, item, wearing=True)
+        if not wearing and "Weapon 2" in slots and "Weapon 2" not in self.build.slots:
+            w1 = self.build.slots.get("Weapon 1")
+            if not w1 or w1.item_class != item.item_class:
+                slots = [s_ for s_ in slots if s_ != "Weapon 2"]
         return bool(slots) and any(s not in self.build.slots for s in slots)
 
     def _already_worn(self, item):

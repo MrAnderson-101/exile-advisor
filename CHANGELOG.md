@@ -4,6 +4,14 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.17.1-beta] - 2026-12-17
+
+### Fixed
+- **Dual wielding** (issue #1): with a one-handed weapon in each hand (two shortswords, a sword and a
+  dagger…), Ctrl+Alt+C on your off-hand weapon now saves it as **Weapon 2** instead of replacing Weapon 1.
+  New one-handed weapons are then compared against the weaker of your two, and Gear Goals shows weapon stats
+  for your off hand. Two-handed weapons are unchanged.
+
 ## [1.17.0-beta] - 2026-12-17
 
 ### Added
