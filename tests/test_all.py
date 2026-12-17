@@ -748,5 +748,96 @@ check("two top mods on a magic item: crafting project with Regal next", _ma["kin
 _hy = _cr._pattern("+(41-45)% to Fire Resistance")[0]
 check("mod text with game markup matches", bool(_hy.match("+43% to Fire Resistance")))
 
+# --- 1.15: GGG's public feeds (Currency Exchange prices, castle war)
+import advisor_market as _mk  # noqa: E402
+import json  # noqa: E402
+import time  # noqa: E402
+import calendar as _cal  # noqa: E402
+_FX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+with open(os.path.join(_FX, "exchange_hour.json"), encoding="utf-8") as _f:
+    _hour = json.load(_f)
+_r = _mk.rates(_hour, "Conquerors of Wraeclast")
+check("exchange: Divine priced in Exalts from the hour's trades", _r and 200 < _r["div"] < 300, _r and _r["div"])
+check("exchange: Chaos priced in Exalts", _r and 8 < _r["chaos"] < 15, _r and _r["chaos"])
+check("exchange: other leagues don't leak in", _mk.rates(_hour, "Some Other League") is None)
+check("exchange ids become in-game names", _mk.name_of(_mk.DIVINE) == "Divine Orb")
+_ann = _mk.item_price(_r, "Orb of Annulment")
+check("a copied currency gets a price", _ann and _ann[0] > 1, _ann)
+check("stack size read from the copy", _mk.stack_size("Stack Size: 1,234/5,000") == 1234)
+check("values over most of a Divine show in Divines", _mk.value_text(_r["div"] * 2, _r["div"]).startswith("2.0 Divine"))
+check("crafting steps: longest currency names win",
+      _mk.currencies_in(["a Greater Exalted Orb then an Exalted Orb"]) == ["Greater Exalted Orb", "Exalted Orb"])
+_calls = []
+def _fake(url, version):                     # first hour empty for the league, the one before has trades
+    _calls.append(url)
+    return {"markets": []} if len(_calls) == 1 else _hour
+_got = _mk.fetch_rates("Conquerors of Wraeclast", "test", now=1797535000, getter=_fake)
+check("exchange: asks for the last finished hour, then the one before if empty",
+      _calls[0].endswith("/poe2/1797530400") and _calls[1].endswith("/poe2/1797526800") and _got["hour"] == 1797526800, _calls)
+check("feeds say who's asking (User-Agent with the project link)",
+      _mk.user_agent("1.15.0-beta").startswith("ExileAdvisor/1.15.0-beta (+https://github.com/"))
+with open(os.path.join(_FX, "castles.json"), encoding="utf-8") as _f:
+    _cf = json.load(_f)
+_now = _cal.timegm(time.strptime("2026-12-17T20:40:00Z", "%Y-%m-%dT%H:%M:%SZ"))
+_cs = _mk.castle_summary(_cf, "tester", now=_now)
+check("castles: counted per faction", {k: v["castles"] for k, v in _cs["factions"].items()}
+      == {"Ezomyte": 42, "Maraketh": 35, "Karui": 22}, _cs["factions"])
+check("castles: yours found by account name, any case, with or without #1234",
+      [c["index"] for c, _ in _cs["mine"]] == [0, 77] and len(_mk.castle_summary(_cf, "Tester#1234", now=_now)["mine"]) == 2)
+check("castles: flagged castles and recent captures listed",
+      len(_cs["flagged"]) == 1 and _cs["recent"] and _cs["recent"][0][1]["index"] == 9, (_cs["flagged"], _cs["recent"][:1]))
+check("castles: league name is URL-safe", _mk.CASTLES_URL.format(league=_mk.urllib.parse.quote("Conquerors of Wraeclast"))
+      .endswith("/endgame-castles/Conquerors%20of%20Wraeclast"))
+
+# --- 1.16: Crafting & Trade and Castle war tabs
+_ap = _mk.all_prices(_r)
+check("trade tab: every priced item listed, thin markets left out", _ap and all(n >= _mk.MIN_TRADED or name == "Exalted Orb"
+      for name, _v, n in _ap) and any(name == "Orb of Annulment" for name, _v, _n in _ap))
+_cv = _mk.convert(_r, 3, "Divine Orb")
+check("converter: 3 Divine in Exalted, Divine and Chaos", _cv and abs(_cv[0] - 3 * _r["div"]) < 1e-6
+      and abs(_cv[1] - 3) < 1e-9 and _cv[2] > 50, _cv)
+check("converter: bad amounts and unknown items give nothing", _mk.parse_qty("abc") is None
+      and _mk.convert(_r, 1, "Not An Orb") is None and _mk.parse_qty("1,000") == 1000)
+_by = {c["index"]: c for c in _cf["data"]}
+_cd = _mk.castle_details(_by[0], _by, now=_now)
+check("castle map: picking a castle lists owner, strength and enemy neighbours",
+      _cd[0] == "Castle #0 · Ezomyte" and "Tester#1234" in _cd[1] and "1 enemy" in _cd[3], _cd)
+
+# --- 1.17: Cosmetics checklist, castle map shapes
+import advisor_cosmetics as _co  # noqa: E402
+with open(os.path.join(_FX, "mtx_page.txt"), encoding="utf-8") as _f:
+    _mtx = _f.read()
+_ms = _co.parse_mtx(_mtx)
+check("cosmetics: every entry on a copied page read, menus and page numbers ignored",
+      [m["name"] for m in _ms] == ["Conquerors Of Wraeclast Mystery Box", "Curse of the Allflame Mystery Box",
+                                   "Colossal Animal Decoration Bundle", "Celestial Portal Effect",
+                                   "Divine Surge Character Effect"], [m["name"] for m in _ms])
+check("cosmetics: price, mystery-box source and supporter pack read",
+      _ms[0]["price"] == 50 and _ms[3]["price"] == 120 and _ms[2]["source"] == "Conquerors Of Wraeclast Mystery Box"
+      and _ms[4]["source"] == "Arbiter of Divinity Supporter Pack" and _ms[4]["when"] == "2026-12-13 01:30:07", _ms)
+check("cosmetics: sorted by type from the name",
+      [m["type"] for m in _ms] == ["Mystery boxes", "Mystery boxes", "Hideout", "Portals", "Character effects"],
+      [m["type"] for m in _ms])
+_have, _added = _co.merge([], _ms)
+_have2, _added2 = _co.merge(_have, _co.parse_mtx(_mtx))
+check("cosmetics: importing the same page twice adds nothing", _added == 5 and _added2 == 0 and len(_have2) == 5)
+check("cosmetics: 'do I own this?' finds by any words, boxes left out of owned",
+      [e["name"] for e in _co.find(_have, "divine surge")] == ["Divine Surge Character Effect"]
+      and _co.summary(_have)["distinct"] == 3 and _co.summary(_have)["boxes"] == 2)
+
+with open(os.path.join(_FX, "mtx_page_real.txt"), encoding="utf-8", newline="") as _f:
+    _real = _co.parse_mtx(_f.read())
+check("cosmetics: a real copied page (Windows line ends, full site menus) gives all 20 entries",
+      len(_real) == 20 and _real[0]["name"] == "Conquerors Of Wraeclast Mystery Box"
+      and _real[-1]["name"] == "Divine Surge Character Effect", len(_real))
+check("cosmetics: supporter pack items typed", {e["name"]: e["type"] for e in _real}.get("Divinity Portrait Frame")
+      == "Portraits & frames" and {e["name"]: e["type"] for e in _real}.get("Divinity Dodge Roll Effect")
+      == "Dodge roll & movement")
+
+check("tips: 1.0 ascendancies put your class first (Knight = Duelist, Martial Artist = Monk)",
+      g.class_overviews("Knight")[0][0] == "Duelist" and g.class_overviews("Martial Artist")[0][0] == "Monk")
+check("tips: no 'after launch' placeholders left", not any("after launch" in " ".join(map(str, c))
+      for c in g.CLASS_OVERVIEWS) and not any("after launch" in t for _h, ts in g.STRATEGY for t in ts))
+
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

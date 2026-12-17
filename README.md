@@ -90,6 +90,19 @@ The card lists each mod's tier and side (prefix/suffix), how well it rolled, wha
 
 Exile Advisor never contacts the trade site: the Price check link opens in your own browser, where you see the prices.
 
+## Prices and the castle war (PoE2)
+Both come straight from Grinding Gear Games' own public feeds: no login, nothing about you is sent.
+
+- **Currency prices:** *Quick menu → Currency prices* shows 1 Divine in Exalts, 1 Chaos in Exalts and the biggest markets of the last hour on the in-game Currency Exchange. **Ctrl+C any currency**, omen, rune or soul core and a card shows what it's worth, for the whole stack too. Crafting cards show what the orbs in their steps cost right now. These are each hour's average trades, so real offers can be a bit higher or lower.
+- **Castle War:** *Quick menu → Castle War* shows each faction's castles, commanders and strength, castles with something happening, and the latest captures. Type your account name in Settings (`Name#1234` or just `Name`) to see your own castles and how many enemy castles border each one.
+
+Both have their own tab in the main window too: **Crafting & Trade** (every price with search and sort, a converter, and your flagged items kept between sessions) and **Castle War** (a clickable map of every castle, yours outlined).
+
+Prices are downloaded at most once an hour, the castle map only when you open its card or tab (then every 3 minutes while the tab stays open). Both follow your *Trade league* setting. Untick *Settings → Prices and castle war from GGG's public feeds* to turn them off.
+
+## Cosmetics
+The **Cosmetics** tab is a checklist of what you own and want, shared by PoE1 and PoE2 like your account's cosmetics. To fill it, open your account page on pathofexile.com → **View microtransactions**, click the page, press Ctrl+A then Ctrl+C, and click **Import from clipboard**. Repeat for each page; only new items are added, so do it again after a purchase. Then type in **Do I own this?** before you buy. Exile Advisor never opens that page itself: it only reads what you copy. No GGG pictures are included (they're GGG's art); you can attach your own screenshot to any item.
+
 ## Several characters
 Each character keeps its own gear, skills and stats. Exile Advisor switches by itself when the game log shows you on another character, and you can switch by hand on **My gear → Character**.
 
@@ -143,7 +156,7 @@ No. Exile Advisor uses the open-source [`keyboard`](https://github.com/boppreh/k
 It never reads the game's memory, never takes screenshots or reads the screen, and never reads other programs or your other files.
 
 ### What it writes
-- `%APPDATA%\ExileAdvisor\`: your captured gear (`build.json`; PoE1: `build_poe1.json`), settings, themes, daily backups, the downloaded NeverSink filter, and two text files you can open any time: `error.log` (crash details) and `unknown_mods.txt` (item lines it couldn't read).
+- `%APPDATA%\ExileAdvisor\`: your captured gear (`build.json`; PoE1: `build_poe1.json`), settings, themes, daily backups, the downloaded NeverSink filter, your cosmetics checklist (`cosmetics.json`), items flagged for crafting (`flagged_poe2.json`), last hour's prices (`market_poe2.json`), and two text files you can open any time: `error.log` (crash details) and `unknown_mods.txt` (item lines it couldn't read).
 - `Documents\My Games\Path of Exile 2\ExileAdvisor.filter` (PoE1: `Documents\My Games\Path of Exile\ExileAdvisor.filter`): its own loot filter, which you choose in the game's options.
 - Only if you ask in Settings: a Windows start-up shortcut and a desktop shortcut.
 
@@ -157,10 +170,12 @@ It never changes game files or the game's settings.
 | Once a day (Settings can turn this off) | GitHub (api.github.com) | Checks this repo's Releases for a newer Exile Advisor and tells you if there is one |
 | Only when you click **Update now** | GitHub (github.com and its download servers) | Downloads that release's zip. See [Updating](#updating) |
 | Only if you paste a Path of Building link | pobb.in | Fetches that build code |
+| PoE2, at most once an hour while you use it (Settings can turn this off) | Grinding Gear Games (web.poecdn.com/api/currency-exchange) | Last hour's Currency Exchange prices. A public feed: no login, nothing about you is sent |
+| PoE2, only when you open the Castle War card, or every 3 minutes while its tab is open (Settings can turn this off) | Grinding Gear Games (web.poecdn.com/api/endgame-castles) | The league's castle map. A public feed: no login, nothing about you is sent |
 
 That's the complete list. Links you click in the quick menu, on a Boss Card, on the Skills & Builds tab or on a crafting card (the PoE shop, the community wiki, build guides, the official trade site) open in your own browser; Exile Advisor doesn't handle those pages. Like any web request, the sites above see your IP address.
 
-**No accounts, no tracking.** No analytics, no telemetry, no ads, no sign-in. It never asks for your Path of Exile password, session or `POESESSID`, and it never talks to GGG's servers. Nothing leaves your PC unless you choose to share it, for example by copying Self-check results into a bug report.
+**No accounts, no tracking.** No analytics, no telemetry, no ads, no sign-in. It never asks for your Path of Exile password, session or `POESESSID`, and it never logs in to GGG. The only GGG addresses it opens are the two public feeds above, which anyone can open in a browser; each request names Exile Advisor and links this repo (its User-Agent), as GGG asks. Nothing leaves your PC unless you choose to share it, for example by copying Self-check results into a bug report.
 
 ### Does it need admin rights?
 No. Run it as a normal user. Don't run it as administrator; it doesn't need it.
@@ -206,7 +221,7 @@ Checked against https://www.pathofexile.com/developer/docs#policy
 | Macros: manual trigger only; one game action per key press | Sends **zero** keys or clicks. You press Ctrl+C; the game copies the item itself. |
 | Screen/clipboard: one read per manual key press, user aware | Exactly one clipboard read per press, shown to you. |
 | Game logs may be used by overlays when the user knows | Reads `Client.txt` for level, class, area, area level and deaths: only new lines, every few seconds (Settings can limit this to hotkey presses). Shown on Home. |
-| API use needs OAuth + rate limits | Never contacts GGG's servers or trade site, and never asks for your login or session. Its full list of web access is under [Safety, privacy and trust](#safety-privacy-and-trust). |
+| API use needs OAuth + rate limits | Uses only GGG's two public, no-login feeds (Currency Exchange digests and the castle war), at most once an hour (castles only while you look at them, at most every 3 minutes), with a User-Agent naming the tool. If GGG asks it to slow down (HTTP 429) it waits as long as GGG says. Never uses the trade site's API, never asks for your login or session. Its full list of web access is under [Safety, privacy and trust](#safety-privacy-and-trust). |
 
 No auto-equip, auto-buy, auto-pickup or auto-click, ever. Extra hotkeys (Ctrl+Shift+E/V/Z/F) and the quick menu only control Exile Advisor's own windows, and only react while PoE2 or Exile Advisor is the active window. Exile Advisor never changes the game's display mode or settings.
 
@@ -227,7 +242,7 @@ Loot filter base: **NeverSink's filters**, MIT licence, (c) NeverSink. PoE2: htt
 Skill gem data (`assets/gems`) is built by `tools/build_gem_data.py` from **RePoE**'s PoE2 export (MIT, https://github.com/repoe-fork/poe2). Game-language tables (`assets/i18n`) are built by `tools/build_translations.py` from **Exiled Exchange 2**'s data (MIT, https://github.com/Kvan7/Exiled-Exchange-2) and **RePoE** (MIT, https://github.com/repoe-fork). Their licences are in `assets/i18n`.
 Frame art is cut from the project's own frame template by `tools/extract_frame_art.py`. See THIRD_PARTY_NOTICES.md.
 
-This product isn't affiliated with or endorsed by Grinding Gear Games or NeverSink in any way.
+This product isn't affiliated with or endorsed by Grinding Gear Games in any way. It isn't affiliated with or endorsed by NeverSink either.
 
 ## License
 Copyright 2026 Mike Anderson ([MrAnderson-101](https://github.com/MrAnderson-101)).

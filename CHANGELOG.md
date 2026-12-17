@@ -4,6 +4,60 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.17.0-beta] - 2026-12-17
+
+### Added
+- **Cosmetics tab (PoE1 and PoE2):** a checklist of what you own and what you want. Import it from your own
+  account's *View microtransactions* page (Ctrl+A, Ctrl+C, *Import from clipboard*, one page at a time; only
+  new items are added). Items are sorted by type (portals, pets, portraits, dodge rolls, armour, weapon effects, hideout…) and show
+  where they came from (supporter pack, mystery box). *Do I own this?* answers as you type. Mark items
+  wanted, add any by hand, attach your own screenshot, or open the shop with the name copied.
+
+### Changed
+- "Castle War" is capitalised everywhere.
+- Quick menu → Cosmetics → *My cosmetics* opens the new tab.
+- Scrollbars match the theme.
+- Table rows and columns (prices, cosmetics) size themselves to the text, so nothing is cut off at high
+  Windows display scaling or a bigger Size setting.
+- **Scrollbars you can grab** on the Tips and How to tabs, the Skills & Builds details, the flagged items,
+  the Castle War list and the full breakdown panel (the mouse wheel still works too).
+- **Tips updated for PoE2 1.0:** the Shadow and Duelist cards now describe how they play (Stealth and traps;
+  sword stances), every class card lists its ascendancies, and your class is found from the new 1.0
+  ascendancies too (Master-at-Arms, Knight, Martial Artist, Spirit Walker, Disciple of Varashta).
+  "After the campaign" points to crafting and the Castle War, and old "coming with 1.0" notes are gone.
+
+## [1.16.0-beta] - 2026-12-17
+
+### Added
+- **Crafting & Trade tab (PoE2):** every Currency Exchange price from the last hour (search, sort by name,
+  worth or amount traded), a converter (type 3 Divine, see it in Exalted and Chaos), and a list of the items
+  flagged for crafting or selling. The list keeps your last 50 between sessions; pick one to see its tiers,
+  next steps, what those orbs cost and its Price check link. The crafting guide is one click away.
+- **Castle war tab (PoE2):** a map of every castle in the league, coloured by faction, sized by strength,
+  with lines to neighbours (dashed where factions meet). Your castles are outlined in white, castles with
+  something happening are ringed. Click a castle for its owner, strength and enemy neighbours. Refreshes
+  every 3 minutes, only while the tab is open.
+- **Home:** a "This session" card (time, level gained, areas, deaths, items checked) and an *All next steps*
+  button.
+
+## [1.15.0-beta] - 2026-12-17
+
+### Added
+- **Currency prices from GGG's Currency Exchange (PoE2):** *Quick menu → Currency prices* shows 1 Divine and
+  1 Chaos in Exalts and the biggest markets of the last hour. Ctrl+C a currency, omen, rune or soul core to
+  see what it (and your whole stack) is worth. Crafting cards show what the orbs in their steps cost now.
+- **Castle war (PoE2):** *Quick menu → Castle war* shows each faction's castles, commanders and strength,
+  castles with something happening, recent captures, and (with your account name in Settings) your own
+  castles and their enemy neighbours.
+- Settings: an off switch for GGG's public feeds, and your account name for the castle card.
+
+### Changed
+- The README's "Everything it connects to" lists both GGG feeds. Requests name Exile Advisor and link this
+  repo (User-Agent), are made at most once an hour (castles only when you open the card), and wait as long
+  as GGG asks if it says to slow down.
+- The About page and README carry GGG's exact line: "This product isn't affiliated with or endorsed by
+  Grinding Gear Games in any way."
+
 ## [1.14.0-beta] - 2026-12-17
 
 ### Added

@@ -896,33 +896,39 @@ STRATEGY = [
         "Chaos resistance starts to matter later on: pick it up where it's easy.",
     ]),
     ("After the campaign", [
-        "The endgame (the Atlas and its maps) changes a lot in 1.0. This section will be updated after launch.",
+        "Crafting gets serious here: Ctrl+C your drops and the gold banner shows which are worth crafting or "
+        "selling. The Crafting & Trade tab keeps them, with today's orb prices.",
+        "In the Conquerors of Wraeclast league the factions fight over castles: the Castle War tab shows the map.",
         "Make your loot filter stricter as you go: 'Make my loot filter' does it by level automatically.",
     ]),
 ]
 
 CLASS_OVERVIEWS = [
     # (class, attributes, main weapon, playstyle, what to look for early)
-    ("Warrior", "Strength", "Maces", "Heavy slams, warcries and a big armour pool.",
+    ("Warrior", "Strength", "Maces", "Heavy slams, warcries and a big armour pool. Ascendancies: Titan, Warbringer, Smith of Kitava.",
      "Physical damage on your mace, Armour, life, resistances."),
-    ("Mercenary", "Strength / Dexterity", "Crossbows", "Ranged ammo and grenade skills with armour and evasion.",
+    ("Mercenary", "Strength / Dexterity", "Crossbows", "Ranged ammo and grenade skills with armour and evasion. Ascendancies: Witchhunter, Gemling Legionnaire, Tactician.",
      "Crossbow damage, attack speed, life, armour/evasion."),
-    ("Ranger", "Dexterity", "Bows", "Fast, mobile archer that kites and clears packs from range.",
+    ("Ranger", "Dexterity", "Bows", "Fast, mobile archer that kites and clears packs from range. Ascendancies: Deadeye, Pathfinder.",
      "Bow damage, +projectile skill levels, attack speed, evasion, life."),
-    ("Huntress", "Dexterity", "Spears", "Mobile spear fighter mixing throws and close-range strikes.",
+    ("Huntress", "Dexterity", "Spears", "Mobile spear fighter mixing throws and close-range strikes. Ascendancies: Amazon, Ritualist, Spirit Walker.",
      "Spear damage, attack speed, evasion, life."),
-    ("Monk", "Dexterity / Intelligence", "Quarterstaves", "Fast martial artist with combos and elemental hits.",
+    ("Monk", "Dexterity / Intelligence", "Quarterstaves", "Fast martial artist with combos and elemental hits. Ascendancies: Invoker, Acolyte of Chayula, Martial Artist.",
      "Quarterstaff damage, attack speed, evasion/energy shield."),
-    ("Sorceress", "Intelligence", "Staves and wands", "Elemental spellcaster with big area damage.",
+    ("Sorceress", "Intelligence", "Staves and wands", "Elemental spellcaster with big area damage. Ascendancies: Stormweaver, Chronomancer, Disciple of Varashta.",
      "+spell skill levels, spell damage, cast speed, energy shield, mana."),
-    ("Witch", "Intelligence", "Sceptres and wands", "Minions, chaos and fire spells.",
+    ("Witch", "Intelligence", "Sceptres and wands", "Minions, chaos and fire spells. Ascendancies: Infernalist, Blood Mage, Lich.",
      "+minion skill levels, Spirit, energy shield; spell damage for caster builds."),
-    ("Druid", "Strength / Intelligence", "Talismans", "Shapeshifting and nature magic.",
+    ("Druid", "Strength / Intelligence", "Talismans", "Shapeshifting and nature magic. Ascendancies: Shaman, Oracle.",
      "+skill levels, life/energy shield, resistances."),
-    ("Shadow (new in 1.0)", "Dexterity / Intelligence", "Daggers", "Stealth, daggers and traps: set up, then strike.",
-     "Dagger damage, attack speed, evasion/energy shield. Details after launch."),
-    ("Duelist (new in 1.0)", "Strength / Dexterity", "Swords", "Stance-switching sword combos up close.",
-     "Sword damage, attack speed, armour/evasion, life. Details after launch."),
+    ("Shadow", "Dexterity / Intelligence", "Daggers and traps",
+     "Stealth keeps enemies from spotting you until they're close; traps set in Stealth go off when you attack. "
+     "Ascendancies: Assassin, Infiltrator.",
+     "Dagger damage, attack speed, evasion/energy shield, life."),
+    ("Duelist", "Strength / Dexterity", "Swords (one- and two-handed)",
+     "Fast, precise sword combos driven by stances: Ready Stance powers up each sword skill, Sand Stance "
+     "follows stuns, Blood Stance follows parries. Ascendancies: Master-at-Arms, Knight.",
+     "Sword damage, attack speed, armour/evasion, life."),
 ]
 
 
@@ -930,8 +936,10 @@ ASCENDANCY_CLASS = {
     "deadeye": "ranger", "pathfinder": "ranger", "stormweaver": "sorceress", "chronomancer": "sorceress",
     "infernalist": "witch", "blood mage": "witch", "lich": "witch", "titan": "warrior", "warbringer": "warrior",
     "smith of kitava": "warrior", "witchhunter": "mercenary", "gemling legionnaire": "mercenary",
-    "tactician": "mercenary", "invoker": "monk", "acolyte of chayula": "monk", "amazon": "huntress",
-    "ritualist": "huntress", "oracle": "druid", "shaman": "druid", "assassin": "shadow", "infiltrator": "shadow",
+    "tactician": "mercenary", "invoker": "monk", "acolyte of chayula": "monk", "martial artist": "monk",
+    "amazon": "huntress", "ritualist": "huntress", "spirit walker": "huntress", "disciple of varashta": "sorceress",
+    "oracle": "druid", "shaman": "druid", "assassin": "shadow", "infiltrator": "shadow",
+    "master-at-arms": "duelist", "knight": "duelist",
 }
 
 

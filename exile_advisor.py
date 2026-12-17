@@ -35,6 +35,8 @@ import advisor_i18n as i18n  # noqa: E402
 import advisor_coach as coach
 import advisor_gems as gems
 import advisor_craft as craft  # noqa: E402
+import advisor_market as market  # noqa: E402
+import advisor_cosmetics as cos  # noqa: E402
 
 try:
     import keyboard  # passive global hotkey listener (never sends keys)
@@ -53,6 +55,9 @@ CLIP_DELAY_MS = 180   # gives the game time to put the item text on the clipboar
 APP_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "ExileAdvisor")
 BUILD_PATH = os.path.join(APP_DIR, "build.json")
 SETTINGS_PATH = os.path.join(APP_DIR, "settings.json")
+MARKET_PATH = os.path.join(APP_DIR, "market_poe2.json")      # last hour's prices from GGG's exchange
+COSMETICS_PATH = os.path.join(APP_DIR, "cosmetics.json")      # your cosmetics checklist (both games)
+FLAGS_PATH = os.path.join(APP_DIR, "flagged_poe2.json")       # items flagged for crafting/selling (last 50)
 def _documents_dir():
     if sys.platform == "win32":
         try:
@@ -86,7 +91,7 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.14.0-beta"
+VERSION = "1.17.0-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
@@ -1217,6 +1222,41 @@ def apply_main_theme(root):
                  bordercolor=BRONZE_DIM)
     st.map("TNotebook.Tab", background=[("selected", BG2)], foreground=[("selected", GOLD)])
     st.configure("TSeparator", background=BRONZE_DIM)
+    # Row height from the font's real height, so rows fit at any Windows display scaling and Size setting
+    try:
+        row_h = tkfont.Font(root=root, family=F, size=10).metrics("linespace") + 6
+    except tk.TclError:
+        row_h = 24
+    st.configure("EA.Treeview", background=FIELD, fieldbackground=FIELD, foreground=TEXT, bordercolor=BRONZE_DIM,
+                 rowheight=max(20, row_h), font=(F, 10))
+    st.map("EA.Treeview", background=[("selected", BRONZE)], foreground=[("selected", "#fff3d6")])
+    st.configure("EA.Treeview.Heading", background=BG3, foreground=GOLD, font=(F, 10, "bold"), bordercolor=BRONZE_DIM)
+    st.map("EA.Treeview.Heading", background=[("active", BG2)])
+    for sb_ in ("TScrollbar", "Vertical.TScrollbar"):
+        st.configure(sb_, background=BRONZE, troughcolor=FIELD, bordercolor=BRONZE_DIM, arrowcolor=GOLD,
+                     lightcolor=BRONZE, darkcolor=BRONZE_DIM, gripcount=0, arrowsize=14)
+        st.map(sb_, background=[("active", GOLD), ("pressed", GOLD)])
+
+
+def blend(fg, bg, amount):
+    """Mix two #rrggbb colours: amount 0 = bg, 1 = fg (Tk has no see-through fills)."""
+    try:
+        f = [int(fg[i:i + 2], 16) for i in (1, 3, 5)]
+        b = [int(bg[i:i + 2], 16) for i in (1, 3, 5)]
+    except (ValueError, TypeError, IndexError):
+        return bg
+    return "#" + "".join(f"{round(b_ + (f_ - b_) * amount):02x}" for f_, b_ in zip(f, b))
+
+
+def add_scrollbar(text, after=False):
+    """A scrollbar you can grab, beside a Text box that's already packed (the mouse wheel still works)."""
+    sb = ttk.Scrollbar(text.master, orient="vertical", command=text.yview)
+    text.configure(yscrollcommand=sb.set)
+    if after:                       # the text sits in a row of other widgets: put the bar right after it
+        sb.pack(side="left", fill="y", after=text)
+    else:
+        sb.pack(side="right", fill="y", before=text)
+    return sb
 
 
 def key_cap(parent, text):
@@ -1246,6 +1286,8 @@ class QuickMenu:
     ITEMS = [("coach", "What do I do now?", "your next steps, best first"),
              ("gems", "My skill's supports", "best supports for your main skill"),
              ("craftguide", "Crafting & selling", "spot it, craft it, price it, gamble"),
+             ("prices", "Currency prices", "GGG's Currency Exchange, last hour"),
+             ("castles", "Castle War", "factions, captures, your castles"),
              ("goals", "Gear goals", "what to look for next"),
              ("panel", "Full breakdown", "last item checked, in detail"),
              ("hideall", "Hide / show overlays", "clean screen for a fight"),
@@ -1290,7 +1332,7 @@ class QuickMenu:
             pass
         items = list(self.ITEMS)
         if mode == "cosmetics":
-            items = [("cos:owned", "Cosmetics you own", "in game: Inventory → Cosmetics tab (or press M)"),
+            items = [("cos:owned", "My cosmetics", "your checklist: what you own and want"),
                      ("cos:shop", "Browse the shop", "opens pathofexile.com/shop in your browser"),
                      ("cos:watch", "My shop watchlist", "opens your watchlist in your browser"),
                      ("back", "‹ Back", "")]
@@ -1375,11 +1417,11 @@ class QuickMenu:
         if act.startswith("cos:"):
             what = act[4:]
             if what == "owned":
-                v = eng.Verdict("INFO", "Your cosmetics", None, [], [],
-                                ["They're listed in the game: open your inventory and click the Cosmetics tab, or press "
-                                 "M for the in-game shop, which shows what you own.",
-                                 "Cosmetics are shared between Path of Exile 1 and 2 where they're supported."])
-                a.overlay.show(eng.Item(name="Exile Advisor", base="Exile Advisor"), v)
+                a.show_main()
+                try:
+                    a.nb.select(a.cos_tab)
+                except (tk.TclError, AttributeError):
+                    pass
             else:
                 url = {"shop": "https://www.pathofexile.com/shop",
                        "watch": "https://www.pathofexile.com/shop/watchlist"}[what]
@@ -1403,6 +1445,10 @@ class QuickMenu:
             a.show_skill_card()
         elif act == "craftguide":
             a.show_craft_guide()
+        elif act == "prices":
+            a.show_prices()
+        elif act == "castles":
+            a.show_castles()
         elif act == "session":
             a.show_session()
         elif act == "update":
@@ -1435,11 +1481,12 @@ WELCOME_TEXT = [
     ("li", "It never sends key presses or clicks to the game, never reads the game's memory, and never "
            "changes game files."),
     ("li", "It isn't a keylogger: it only watches for its own hotkeys, and nothing you type is saved or sent."),
-    ("li", "No accounts, no tracking, no ads. It never asks for your login and never talks to GGG's servers."),
+    ("li", "No accounts, no tracking, no ads. It never asks for your login. From GGG it only downloads two public "
+           "feeds anyone can open (currency prices and the castle war), and Settings can turn them off."),
     ("li", "The only file it writes for the game is its own loot filter, which you choose in the game's options."),
     ("p", "It's built to follow GGG's third-party tool policy. GGG doesn't approve or endorse tools, so use it "
           "knowing that, as with any third-party tool."),
-    ("small", "Exile Advisor is a free, fan-made tool. It is not affiliated with or endorsed by Grinding Gear Games. "
+    ("small", "This product isn't affiliated with or endorsed by Grinding Gear Games in any way. Exile Advisor is a free, fan-made tool. "
               "Free to use and to show on stream; it may not be sold (see LICENSE)."),
 ]
 
@@ -1546,7 +1593,8 @@ class SelfCheck:
                  fg=DIM, bg=BG, font=(F, 9), wraplength=px(520), justify="left").pack(padx=14, pady=(2, 6))
         self.txt = tk.Text(self.win, width=72, height=26, wrap="word")
         style_text(self.txt)
-        self.txt.pack(padx=12, pady=(0, 6), fill="both", expand=True)
+        self.txt.pack(padx=(12, 0), pady=(0, 6), fill="both", expand=True)
+        add_scrollbar(self.txt)
         for tag, col in (("ok", "#7fc46a"), ("bad", "#e06a5a"), ("wait", DIM), ("head", GOLD)):
             self.txt.tag_configure(tag, foreground=col)
         bf = tk.Frame(self.win, bg=BG); bf.pack(pady=(0, 10))
@@ -2056,6 +2104,9 @@ class App:
         self.dashboard.save_cb = self.goals.save_cb = self._save_settings
         self.quickmenu = QuickMenu(self)
         self.card = Card(root, self.settings, self._save_settings)
+        self.prices, self.prices_busy, self.prices_next_try = None, False, 0.0
+        self.castles, self.castles_busy, self.castles_next_try = None, False, 0.0
+        self.flags = self._load_flags() if GAME == "poe2" else []
         self.session = auto.Session()
         self.boss_cards = bosses.load(APP_DIR) if GAME == "poe2" else []     # PoE1's cards come later
         self.zone_level = None
@@ -2164,6 +2215,7 @@ class App:
         self.root.after(6000, self._patch_check)
         self.root.after(2500, self._watch_log)
         self.root.after(15000, self._update_check)
+        self.root.after(8000, self._prices)          # last hour's prices, if the GGG feeds are on (PoE2)
 
     # ---- live log watching: area, area level, deaths (only new lines, every few seconds)
     WATCH_MS = 3000
@@ -2274,6 +2326,15 @@ class App:
         lines.append("---")
         lines.append(("Unspent passive points and spare Spirit: type them on My gear → Advanced.", DIM))
         self.card.show("What to do next", lines, sub=self.char_name or "", secs=30)
+
+    def _refresh_session_card(self, again=True):
+        """Home's 'This session' line, kept up to date every 30 seconds and after each check."""
+        try:
+            self.sess_text.set("   ·   ".join(self.session.summary()))
+        except Exception:
+            pass
+        if again:
+            self.root.after(30000, self._refresh_session_card)
 
     def show_session(self):
         lines = [(t, GOLD if i == 0 else TEXT, i == 0) for i, t in enumerate(self.session.summary())]
@@ -2414,8 +2475,15 @@ class App:
                  ).pack(anchor="w", pady=(4, 0))
         self.next_card = self._card(sh, "Next up: what to upgrade")
         self.next_card.pack(fill="x", pady=(px(10), 0))
+        self.sess_card = self._card(sh, "This session")
+        self.sess_card.pack(fill="x", pady=(px(10), 0))
+        self.sess_text = tk.StringVar()
+        tk.Label(self.sess_card.body, textvariable=self.sess_text, bg=BG2, fg=TEXT, font=(F, 10), justify="left",
+                 anchor="w", wraplength=px(820)).pack(anchor="w")
+        self.root.after(1000, self._refresh_session_card)
         hb = ttk.Frame(sh); hb.pack(fill="x", pady=10)
         ttk.Button(hb, text="Make my loot filter", command=self._one_click_filter).pack(side="left")
+        ttk.Button(hb, text="All next steps", command=self.show_coach).pack(side="left", padx=(8, 0))
         ttk.Button(hb, text="Show gear goals", command=lambda: self.goals.toggle(self.build)).pack(side="left", padx=8)
         ttk.Button(hb, text="Find game log…", command=self._pick_log).pack(side="left")
         ttk.Button(hb, text="Set my level…", command=self._set_level).pack(side="left", padx=8)
@@ -2644,6 +2712,10 @@ class App:
         self.root.after(200, self._filter_opts_changed)
 
         self._build_skills_tab(nb)
+        if GAME == "poe2":
+            self._build_trade_tab(nb)
+            self._build_castle_tab(nb)
+        self._build_cosmetics_tab(nb)
 
         # --- Build basics tab
         bb = ttk.Frame(nb, padding=8)
@@ -2656,6 +2728,7 @@ class App:
         self.basics_txt.tag_configure("title", foreground=TITLE_COL, font=(F, 15, "bold"), spacing1=6, spacing3=2)
         self.basics_txt.tag_configure("dim", foreground=DIM, font=(F, 9, "italic"), lmargin1=12, spacing3=2)
         self.basics_txt.pack(fill="both", expand=True)
+        add_scrollbar(self.basics_txt)
 
         ttk.Separator(stf).pack(fill="x", pady=10)
         ex = ttk.Frame(stf, padding=6); ex.pack(fill="x")
@@ -2703,6 +2776,17 @@ class App:
         le.pack(side="left", padx=4)
         le.bind("<FocusOut>", lambda e: (self.settings.__setitem__("trade_league", self.league_var.get().strip()),
                                          self._save_settings()))
+        gf = ttk.Frame(stf, padding=6); gf.pack(fill="x")
+        self.feeds_var = tk.BooleanVar(value=self.settings.get("ggg_feeds", True))
+        ttk.Checkbutton(gf, text="Prices and castle war from GGG's public feeds (PoE2)", variable=self.feeds_var,
+                        command=lambda: (self.settings.__setitem__("ggg_feeds", self.feeds_var.get()),
+                                         self._save_settings())).pack(side="left")
+        ttk.Label(gf, text="Your account (castles):").pack(side="left", padx=(12, 0))
+        self.acct_var = tk.StringVar(value=self.settings.get("castle_account", ""))
+        ae = ttk.Entry(gf, textvariable=self.acct_var, width=20)
+        ae.pack(side="left", padx=4)
+        ae.bind("<FocusOut>", lambda e: (self.settings.__setitem__("castle_account", self.acct_var.get().strip()),
+                                         self._save_settings()))
         ex4 = ttk.Frame(stf, padding=6); ex4.pack(fill="x")
         for i, (key, label) in enumerate((("watch_log", "Follow the game log as I play"),
                                           ("boss_cards", "Boss card when I enter a boss area"),
@@ -2744,6 +2828,7 @@ class App:
         ttk.Label(hb, text="  Checks that everything works on your PC (takes a minute in game).",
                   style="Dim.TLabel").pack(side="left")
         help_txt.pack(fill="both", expand=True)
+        add_scrollbar(help_txt)
 
     # ---------------- actions
     def _card(self, parent, title):
@@ -4391,7 +4476,7 @@ class App:
         t.configure(state="normal")
         t.delete("1.0", "end")
         if not self.build or not self.build.profile:
-            t.insert("end", "Fill in the ★ Start here tab and click Save profile.\n", "b")
+            t.insert("end", "Hover each item you're wearing in game and press Ctrl+C: tips for your build appear here.\n", "b")
         else:
             t.insert("end", "Your build\n", "title")
             for head, tips in guide.build_basics(self.build.profile, self.build):
@@ -4404,7 +4489,7 @@ class App:
             for tip in tips:
                 t.insert("end", "◆  " + tip + "\n", "b")
         t.insert("end", "\nClasses at a glance\n", "title")
-        t.insert("end", "Any class can use any weapon; these are each class's natural fit. Updated after 1.0 launches.\n",
+        t.insert("end", "PoE2 1.0: ten classes. Any class can use any weapon; these are each class's natural fit.\n",
                  "dim")
         my_cls = (self.build.profile or {}).get("cls", "") if self.build else ""
         for name, attrs, weapon, play, want in guide.class_overviews(my_cls):
@@ -4423,9 +4508,8 @@ class App:
                 if c["bring"]:
                     t.insert("end", "◆  Bring: " + ", ".join(c["bring"]) + "\n", "b")
         else:
-            t.insert("end", "Boss cards arrive with the 1.0 update (Dec 11), once the reworked campaign is out. "
-                            "When you walk into a boss's area, a short card shows what to watch for and what to "
-                            "bring.\n", "dim")
+            t.insert("end", "When you walk into a boss's area, a short card shows what to watch for and what to "
+                            "bring. You can add your own in bosses.json in your data folder.\n", "dim")
         t.insert("end", "\nLevel reminders\n", "title")
         t.insert("end", "These pop up once as you reach each level.\n", "dim")
         for lvl in sorted(MILESTONES):
@@ -4483,6 +4567,8 @@ class App:
                 messagebox.showinfo("Exile Advisor", f"Clipboard doesn't hold a {GAME_SHORT} item.\n"
                                                      "Hover an item in game and press Ctrl+C.")
             return
+        if not self.capture_var.get() and self._show_currency_value(item):
+            return
         self._ensure_build()
         self._update_from_log()          # one read of the game log per key press
         if self.capture_var.get():
@@ -4532,10 +4618,13 @@ class App:
             v.craft_flag = (cr["kind"], cr["headline"])
         self.dashboard.record(item, v, self.build)
         self.session.on_check(v.label, v.pct, item.display)
+        if hasattr(self, "sess_text"):
+            self._refresh_session_card(again=False)
         if not self.dashboard.visible:   # panel open = it updates there, no extra popup
             self.overlay.show(item, v)
         if cr:
             self._show_craft_card(item, cr)
+            self._remember_flag(item, cr)
 
     # ---------------- Crafting & Selling
     def _craft_check(self, item):
@@ -4552,7 +4641,8 @@ class App:
         return cr if cr.get("kind") else None
 
     def _show_craft_card(self, item, cr):
-        self.card.show(item.display[:46], craft_lines(cr), sub=cr["headline"], secs=60,
+        lines = craft_lines(cr) + self._step_prices(cr.get("steps") or [])
+        self.card.show(item.display[:46], lines, sub=cr["headline"], secs=60,
                        link=("💰 Price check on the trade site (opens your browser)", cr["trade_url"])
                        if cr.get("trade_url") else None)
 
@@ -4565,6 +4655,766 @@ class App:
             for ln in body:
                 lines.append((ln, TEXT))
         self.card.show("Crafting & selling", lines, sub="spot it, craft it, price it, gamble", secs=120)
+
+    # ---------------- GGG's public feeds: Currency Exchange prices and the castle war (PoE2)
+    def _feeds_on(self):
+        return GAME == "poe2" and self.settings.get("ggg_feeds", True)
+
+    def _feed_league(self):
+        return (self.settings.get("trade_league") or craft.DEFAULT_LEAGUE).strip()
+
+    def _load_prices(self):
+        """Last hour's prices saved on disk, so values show instantly after a restart."""
+        try:
+            with open(MARKET_PATH, encoding="utf-8") as f:
+                r = json.load(f)
+            return r if r.get("league") == self._feed_league() else None
+        except (OSError, ValueError):
+            return None
+
+    def _prices(self, then=None, force=False):
+        """The latest prices we have (may be None). Fetches a newer hour in the background, at most once per
+        hour and only while the feeds are on; `then` runs on the UI thread when new prices arrive."""
+        if not self._feeds_on():
+            return None
+        if self.prices is None:
+            self.prices = self._load_prices()
+        r = self.prices
+        now = time.time()
+        fresh = r and r.get("league") == self._feed_league() and r.get("hour", 0) >= market.last_hour(now)
+        if (fresh and not force) or self.prices_busy or now < self.prices_next_try:
+            return r
+        self.prices_busy = True
+        league, box = self._feed_league(), {}
+
+        def work():
+            try:
+                box["r"] = market.fetch_rates(league, VERSION)
+            except market.Busy as e:
+                box["wait"] = e.retry_after
+            except Exception as e:      # offline / GGG down: keep what we have, try again later
+                box["err"] = str(e)
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll(tries=0):
+            if not box and tries < 120:
+                self.root.after(500, lambda: poll(tries + 1))
+                return
+            self.prices_busy = False
+            got = box.get("r")
+            if got:
+                self.prices = got
+                self.prices_next_try = time.time() + 300
+                try:
+                    with open(MARKET_PATH, "w", encoding="utf-8") as f:
+                        json.dump(got, f)
+                except OSError:
+                    pass
+                if then:
+                    then()
+                if then != self._trade_refresh:
+                    self._trade_refresh()
+            else:
+                self.prices_next_try = time.time() + (box.get("wait") or 600)
+                if then and r is None:
+                    then()
+        poll()
+        return r
+
+    def _step_prices(self, steps):
+        r = self._prices()
+        if not r:
+            return []
+        out = []
+        for name in market.currencies_in(steps):
+            if name == "Exalted Orb":          # prices are in Exalts already
+                continue
+            p = market.item_price(r, name)
+            if p:
+                out.append((f"{name}: {market.value_text(p[0], r.get('div'))}", TEXT))
+        if not out:
+            return []
+        return ["---", ("What those cost now (GGG's exchange, last hour)", GOLD, True)] + out
+
+    def _show_currency_value(self, item):
+        """Copied a currency (or omen, rune, uncut gem...)? Show what it's worth. False if we can't price it."""
+        if not self._feeds_on() or item.rarity not in ("Currency", "Normal", "Gem") or eng.CLASS_TO_SLOTS.get(item.item_class):
+            return False
+        r = self._prices()
+        p = market.item_price(r, item.name or item.base)
+        if not p:
+            return False
+        each, traded = p
+        n = market.stack_size(item.raw)
+        lines = []
+        if n > 1:
+            lines.append((f"Your stack of {n}: {market.value_text(each * n, r.get('div'))}", GOLD, True))
+        lines.append((f"Each: {market.value_text(each, r.get('div'))}", TEXT if n > 1 else GOLD, n <= 1))
+        if r.get("div") and each < r["div"] * 0.8 and r.get("chaos"):
+            lines.append((f"= {each / r['chaos']:.2f} Chaos Orbs each".replace(".00 ", " "), DIM))
+        lines.append("---")
+        lines.append((f"{traded:,} traded on the Currency Exchange, {market.hour_text(r['hour'])}.", DIM))
+        lines.append(("An hour's average: real offers can be higher or lower.", DIM))
+        self.card.show(item.name or item.base, lines, sub=f"{r['league']} · GGG's Currency Exchange", secs=12)
+        return True
+
+    def show_prices(self):
+        if GAME != "poe2":
+            self._flash("Currency prices are for PoE2 for now")
+            return
+        if not self.settings.get("ggg_feeds", True):
+            self._flash("GGG's price and castle feeds are off (Settings)")
+            return
+        r = self._prices(then=self.show_prices)
+        if not r:
+            if self.prices_busy:
+                self.card.show("Currency prices", [("Getting last hour's prices from GGG…", DIM)], secs=8)
+            else:
+                self.card.show("Currency prices", [("Couldn't get prices from GGG right now. Try again in a few minutes.", WARN)], secs=10)
+            return
+        col = {"gold": GOLD, "text": TEXT, "dim": DIM, "up": UP, "warn": WARN}
+        lines = [x if x == "---" else (x[0], col[x[1]], x[2]) for x in market.price_lines(r)]
+        lines.append("---")
+        lines.append((f"Each hour's average price on the in-game Currency Exchange, {market.hour_text(r['hour'])}. "
+                      "Copy any currency with Ctrl+C to see its value.", DIM))
+        self.card.show("Currency prices", lines, sub=f"{r['league']} · from GGG's Currency Exchange", secs=90)
+
+    def show_castles(self):
+        if GAME != "poe2":
+            self._flash("The castle war is PoE2 only")
+            return
+        if not self.settings.get("ggg_feeds", True):
+            self._flash("GGG's price and castle feeds are off (Settings)")
+            return
+        now = time.time()
+        if self.castles and now - self.castles[0] < 120 and self.castles[2] == self._feed_league():
+            return self._castle_card(self.castles[1])
+        if self.castles_busy:
+            return
+        if now < self.castles_next_try:
+            self._flash("GGG asked for a short break: try the castle card again in a few minutes")
+            return
+        self.castles_busy = True
+        league, box = self._feed_league(), {}
+        self.card.show("Castle War", [("Getting the castle map from GGG…", DIM)], secs=8)
+
+        def work():
+            try:
+                box["r"] = market.fetch_castles(league, VERSION)
+            except market.Busy as e:
+                box["wait"] = e.retry_after
+            except Exception as e:
+                box["err"] = str(e)
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll(tries=0):
+            if not box and tries < 60:
+                self.root.after(500, lambda: poll(tries + 1))
+                return
+            self.castles_busy = False
+            if box.get("r") and box["r"].get("data"):
+                self.castles = (time.time(), box["r"], league)
+                self._castle_card(box["r"])
+            else:
+                if box.get("wait"):
+                    self.castles_next_try = time.time() + box["wait"]
+                why = ("No castle war in this league (check Settings → Trade league)." if box.get("r") is not None
+                       else "Couldn't reach GGG's castle feed. Try again in a few minutes.")
+                self.card.show("Castle War", [(why, WARN)], secs=10)
+        poll()
+
+    def _castle_card(self, feed):
+        acct = (self.settings.get("castle_account") or "").strip()
+        s = market.castle_summary(feed, acct)
+        col = {"gold": GOLD, "text": TEXT, "dim": DIM, "up": UP, "warn": WARN}
+        lines = [x if x == "---" else (x[0], col[x[1]], x[2]) for x in market.castle_lines(s, acct)]
+        if not acct:
+            lines.append(("Type your account name in Settings to see your own castles.", DIM))
+        self.card.show("Castle War", lines, sub=f"{self._feed_league()} · from GGG's castle feed", secs=90)
+
+    # ---------------- Trade tab (PoE2): prices, converter, flagged items, crafting guide
+    def _build_trade_tab(self, nb):
+        tt = ttk.Frame(nb, padding=8)
+        nb.add(tt, text="Crafting & Trade")
+        self.trade_tab = tt
+        top = ttk.Frame(tt); top.pack(fill="x")
+        self.rate_text = tk.StringVar(value="Prices: not loaded yet")
+        ttk.Label(top, textvariable=self.rate_text, style="Gold.TLabel").pack(side="left")
+        ttk.Button(top, text="Crafting guide", command=self.show_craft_guide).pack(side="right")
+        ttk.Button(top, text="Refresh prices", command=lambda: self._prices(then=self._trade_refresh, force=True)
+                   ).pack(side="right", padx=6)
+        self.rate_sub = tk.StringVar(value="")
+        ttk.Label(tt, textvariable=self.rate_sub, style="Dim.TLabel").pack(anchor="w")
+        cv = ttk.LabelFrame(tt, text=" Convert ", padding=6); cv.pack(fill="x", pady=(6, 0))
+        self.conv_qty = tk.StringVar(value="1")
+        self.conv_item = tk.StringVar(value="Divine Orb")
+        self.conv_out = tk.StringVar(value="")
+        qe = ttk.Entry(cv, textvariable=self.conv_qty, width=8); qe.pack(side="left")
+        self.conv_box = ttk.Combobox(cv, textvariable=self.conv_item, width=34)
+        self.conv_box.pack(side="left", padx=6)
+        ttk.Label(cv, text="=").pack(side="left")
+        ttk.Label(cv, textvariable=self.conv_out, style="Big.TLabel").pack(side="left", padx=6)
+        for w in (qe, self.conv_box):
+            w.bind("<KeyRelease>", lambda e: self._trade_convert())
+        self.conv_box.bind("<<ComboboxSelected>>", lambda e: self._trade_convert())
+
+        body = ttk.Frame(tt); body.pack(fill="both", expand=True, pady=(8, 0))
+        lf = ttk.LabelFrame(body, text=" Currency Exchange prices (last hour) ", padding=6)
+        lf.pack(side="left", fill="both", expand=True)
+        sr = ttk.Frame(lf); sr.pack(fill="x")
+        ttk.Label(sr, text="Search:").pack(side="left")
+        self.price_q = tk.StringVar()
+        se = ttk.Entry(sr, textvariable=self.price_q, width=24); se.pack(side="left", padx=4)
+        se.bind("<KeyRelease>", lambda e: self._trade_fill())
+        cols = ("name", "value", "traded")
+        tv = ttk.Treeview(lf, columns=cols, show="headings", height=14, style="EA.Treeview")
+        fm = tkfont.Font(root=self.root, family=F, size=10)      # widths from the real text size
+        for c, head, sample, anchor in (("name", "Item", "Zarokh's Reliquary Key: Against", "w"),
+                                        ("value", "Worth", "1064.9 Divine (259,692 Exalted)  ", "w"),
+                                        ("traded", "Traded", "Traded 0000", "e")):
+            tv.heading(c, text=head, command=lambda c=c: self._trade_sort(c))
+            tv.column(c, width=fm.measure(sample) + 16, minwidth=fm.measure(head) + 24, anchor=anchor,
+                      stretch=c != "traded")
+        sb = ttk.Scrollbar(lf, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        tv.pack(side="left", fill="both", expand=True, pady=(4, 0)); sb.pack(side="left", fill="y", pady=(4, 0))
+        tv.bind("<<TreeviewSelect>>", lambda e: self._trade_pick())
+        self.price_tree, self.price_sort = tv, ("value", True)
+
+        rf = ttk.LabelFrame(body, text=" Items flagged for crafting or selling ", padding=6)
+        rf.pack(side="left", fill="both", expand=True, padx=(8, 0))
+        self.flag_list = tk.Listbox(rf, height=6, exportselection=False)
+        style_text(self.flag_list)
+        self.flag_list.pack(fill="x")
+        self.flag_list.bind("<<ListboxSelect>>", lambda e: self._trade_show_flag())
+        self.flag_txt = tk.Text(rf, wrap="word", height=14, width=48)
+        style_text(self.flag_txt)
+        self.flag_txt.pack(fill="both", expand=True, pady=(6, 0))
+        add_scrollbar(self.flag_txt)
+        br = ttk.Frame(rf); br.pack(fill="x", pady=(6, 0))
+        self.flag_link = ttk.Button(br, text="💰 Price check (opens your browser)", command=self._trade_price_check)
+        self.flag_link.pack(side="left")
+        ttk.Button(br, text="Clear list", command=self._trade_clear_flags).pack(side="right")
+        ttk.Label(tt, text="Prices: each hour's average trades on the in-game Currency Exchange, from GGG's public "
+                           "feed. Ctrl+C an item in game: if it's worth crafting or selling it's added here.",
+                  style="Dim.TLabel", wraplength=px(860), justify="left").pack(anchor="w", pady=(6, 0))
+        self._trade_refresh()
+        self._trade_fill_flags()
+
+    def _trade_refresh(self):
+        if not hasattr(self, "price_tree"):
+            return
+        r = self.prices if self.prices is not None else self._prices(then=self._trade_refresh)
+        if not self.settings.get("ggg_feeds", True):
+            self.rate_text.set("Prices are off (Settings → GGG's public feeds)")
+            self.rate_sub.set("")
+        elif not r:
+            self.rate_text.set("Getting last hour's prices from GGG…" if self.prices_busy
+                               else "No prices yet: click Refresh prices")
+            self.rate_sub.set("")
+        else:
+            bits = []
+            if r.get("div"):
+                bits.append(f"1 Divine = {market._n(r['div'])} Exalted")
+            if r.get("chaos"):
+                bits.append(f"1 Chaos = {market._n(r['chaos'])} Exalted")
+            self.rate_text.set("   ·   ".join(bits) or "Prices loaded")
+            self.rate_sub.set(f"{r['league']} · {market.hour_text(r['hour'])} · from GGG's Currency Exchange")
+            names_ = [n for n, _, _ in market.all_prices(r)]
+            first = [n for n in ("Divine Orb", "Exalted Orb", "Chaos Orb") if n in names_]
+            self.conv_box.configure(values=first + sorted(n for n in names_ if n not in first))
+        self._trade_fill()
+        self._trade_convert()
+
+    def _trade_fill(self):
+        tv = getattr(self, "price_tree", None)
+        if tv is None:
+            return
+        tv.delete(*tv.get_children())
+        r = self.prices
+        if not r:
+            return
+        q = self.price_q.get().strip().lower()
+        rows = [t for t in market.all_prices(r) if q in t[0].lower()]
+        key, desc = self.price_sort
+        idx = {"name": 0, "value": 1, "traded": 2}[key]
+        rows.sort(key=lambda t: t[idx].lower() if idx == 0 else t[idx], reverse=desc)
+        for n, ex, traded in rows[:800]:
+            tv.insert("", "end", values=(n, market.value_text(ex, r.get("div")), f"{traded:,}"))
+
+    def _trade_sort(self, col):
+        key, desc = self.price_sort
+        self.price_sort = (col, not desc if key == col else col != "name")
+        self._trade_fill()
+
+    def _trade_pick(self):
+        sel = self.price_tree.selection()
+        if sel:
+            self.conv_item.set(self.price_tree.item(sel[0], "values")[0])
+            self._trade_convert()
+
+    def _trade_convert(self):
+        if not hasattr(self, "conv_out"):
+            return
+        r = self.prices
+        res = market.convert(r, market.parse_qty(self.conv_qty.get()), self.conv_item.get().strip()) if r else None
+        if not res:
+            self.conv_out.set("?" if r else "")
+            return
+        ex, dv, ch = res
+        parts = [f"{market._n(ex)} Exalted"]
+        if dv is not None:
+            parts.append(f"{dv:.2f} Divine")
+        if ch is not None:
+            parts.append(f"{market._n(ch)} Chaos")
+        self.conv_out.set("  ·  ".join(parts))
+
+    # flagged items: kept on disk (last 50), re-read when picked so tiers stay right after updates
+    def _load_flags(self):
+        try:
+            with open(FLAGS_PATH, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return []
+
+    def _remember_flag(self, item, cr):
+        self.flags = [f_ for f_ in self.flags if f_.get("raw") != item.raw][-49:]
+        self.flags.append({"t": time.time(), "name": item.display, "kind": cr["kind"], "headline": cr["headline"],
+                           "raw": item.raw})
+        try:
+            with open(FLAGS_PATH, "w", encoding="utf-8") as f:
+                json.dump(self.flags, f)
+        except OSError:
+            pass
+        self._trade_fill_flags()
+
+    def _trade_fill_flags(self):
+        lb = getattr(self, "flag_list", None)
+        if lb is None:
+            return
+        lb.delete(0, "end")
+        for f_ in reversed(self.flags):
+            lb.insert("end", ("💰 " if f_.get("kind") == "sell" else "⚒ ") + f_.get("name", "?"))
+        if not self.flags:
+            self.flag_txt.configure(state="normal"); self.flag_txt.delete("1.0", "end")
+            self.flag_txt.insert("end", "Nothing flagged yet. Ctrl+C items as you loot: rares with top-tier mods, "
+                                        "strong magic items and top crafting bases land here.")
+            self.flag_txt.configure(state="disabled")
+        self.flag_link.state(["disabled"])
+
+    def _trade_selected_flag(self):
+        sel = self.flag_list.curselection()
+        if not sel:
+            return None, None
+        f_ = list(reversed(self.flags))[sel[0]]
+        item = eng.parse_game_item(f_.get("raw", ""))
+        cr = None
+        if item is not None:
+            try:
+                cr = craft.assess(item, ssf=self.settings.get("ssf", False),
+                                  league=self.settings.get("trade_league") or craft.DEFAULT_LEAGUE)
+            except Exception:
+                cr = None
+        return f_, cr
+
+    def _trade_show_flag(self):
+        f_, cr = self._trade_selected_flag()
+        t = self.flag_txt
+        t.configure(state="normal"); t.delete("1.0", "end")
+        if not f_:
+            t.configure(state="disabled"); return
+        t.tag_configure("h", foreground=GOLD, font=(F, 11, "bold"))
+        t.tag_configure("up", foreground=UP)
+        t.tag_configure("dim", foreground=DIM)
+        t.insert("end", f_.get("name", "") + "\n", "h")
+        t.insert("end", (cr or f_).get("headline", "") + f"   ({market.ago(time.time() - f_.get('t', 0))})\n\n", "dim")
+        if cr and cr.get("kind"):
+            for ln in craft_lines(cr) + self._step_prices(cr.get("steps") or []):
+                if ln == "---":
+                    t.insert("end", "\n")
+                else:
+                    tag = "h" if len(ln) > 2 and ln[2] else ("up" if ln[1] == UP else ("dim" if ln[1] == DIM else None))
+                    t.insert("end", ln[0] + "\n", tag)
+        t.configure(state="disabled")
+        self.flag_link.state(["!disabled"] if cr and cr.get("trade_url") else ["disabled"])
+
+    def _trade_price_check(self):
+        _f, cr = self._trade_selected_flag()
+        if cr and cr.get("trade_url"):
+            webbrowser.open(cr["trade_url"])
+
+    def _trade_clear_flags(self):
+        if self.flags and messagebox.askyesno("Exile Advisor", "Clear the list of flagged items?"):
+            self.flags = []
+            try:
+                os.remove(FLAGS_PATH)
+            except OSError:
+                pass
+            self._trade_fill_flags()
+
+    # ---------------- Cosmetics tab: what you own, built from your account's "View microtransactions" page
+    def _build_cosmetics_tab(self, nb):
+        ct = ttk.Frame(nb, padding=8)
+        nb.add(ct, text="Cosmetics")
+        self.cos_tab = ct
+        self.cos = cos.load(COSMETICS_PATH)
+        top = ttk.Frame(ct); top.pack(fill="x")
+        ttk.Label(top, text="Do I own this?", style="Gold.TLabel").pack(side="left")
+        self.cos_q = tk.StringVar()
+        qe = ttk.Entry(top, textvariable=self.cos_q, width=30); qe.pack(side="left", padx=6)
+        qe.bind("<KeyRelease>", lambda e: self._cos_fill())
+        self.cos_answer = tk.StringVar()
+        ttk.Label(top, textvariable=self.cos_answer, style="Big.TLabel").pack(side="left", padx=6)
+        ttk.Button(top, text="Import from clipboard", command=self._cos_import).pack(side="right")
+        ttk.Button(top, text="How to import", command=self._cos_how).pack(side="right", padx=6)
+        fr = ttk.Frame(ct); fr.pack(fill="x", pady=(6, 0))
+        ttk.Label(fr, text="Show:").pack(side="left")
+        self.cos_type = tk.StringVar(value="Everything")
+        self.cos_type_cb = ttk.Combobox(fr, textvariable=self.cos_type, state="readonly", width=22)
+        self.cos_type_cb.pack(side="left", padx=4)
+        self.cos_type_cb.bind("<<ComboboxSelected>>", lambda e: self._cos_fill())
+        self.cos_status = tk.StringVar(value="Owned and wanted")
+        sc = ttk.Combobox(fr, textvariable=self.cos_status, state="readonly", width=18,
+                          values=["Owned and wanted", "Owned", "Wanted"])
+        sc.pack(side="left", padx=4)
+        sc.bind("<<ComboboxSelected>>", lambda e: self._cos_fill())
+        self.cos_boxes = tk.BooleanVar(value=False)
+        ttk.Checkbutton(fr, text="Include mystery boxes", variable=self.cos_boxes,
+                        command=self._cos_fill).pack(side="left", padx=8)
+        self.cos_sum = tk.StringVar()
+        ttk.Label(fr, textvariable=self.cos_sum, style="Dim.TLabel").pack(side="right")
+
+        body = ttk.Frame(ct); body.pack(fill="both", expand=True, pady=(6, 0))
+        cols = ("st", "name", "type", "src", "when")
+        tv = ttk.Treeview(body, columns=cols, show="headings", height=16, style="EA.Treeview")
+        fm = tkfont.Font(root=self.root, family=F, size=10)
+        for c, head, sample, anc in (("st", "", "✔📷 ", "center"), ("name", "Cosmetic", "Colossal Animal Decoration Bundle  ", "w"),
+                                     ("type", "Type", "Armour & attachments ", "w"),
+                                     ("src", "From", "Conquerors Of Wraeclast Mystery Box", "w"),
+                                     ("when", "Added", "2026-12-16  ", "w")):
+            tv.heading(c, text=head, command=lambda c=c: self._cos_sort(c))
+            tv.column(c, width=fm.measure(sample) + 16, anchor=anc, stretch=c in ("name", "src"))
+        sb = ttk.Scrollbar(body, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        tv.pack(side="left", fill="both", expand=True); sb.pack(side="left", fill="y")
+        tv.tag_configure("want", foreground=GOLD)
+        tv.tag_configure("box", foreground=DIM)
+        tv.bind("<Double-1>", lambda e: self._cos_toggle())
+        self.cos_tree, self.cos_sort_by = tv, ("when", True)
+        br = ttk.Frame(ct); br.pack(fill="x", pady=(6, 0))
+        ttk.Button(br, text="✔ / ★ Own or want (double-click)", command=self._cos_toggle).pack(side="left")
+        ttk.Button(br, text="Add by hand…", command=self._cos_add).pack(side="left", padx=6)
+        ttk.Button(br, text="Find in shop", command=self._cos_shop).pack(side="left")
+        ttk.Button(br, text="My picture…", command=self._cos_picture).pack(side="left", padx=6)
+        ttk.Button(br, text="Remove", command=self._cos_remove).pack(side="right")
+        ttk.Label(ct, text="✔ owned · ★ want · Import: open your account page in your browser → View "
+                           "microtransactions → Ctrl+A, Ctrl+C on each page → Import from clipboard. Only new "
+                           "items are added. One list for PoE1 and PoE2 (cosmetics are shared by your account).",
+                  style="Dim.TLabel", wraplength=px(860), justify="left").pack(anchor="w", pady=(6, 0))
+        self._cos_fill()
+
+    def _cos_save(self):
+        try:
+            cos.save(COSMETICS_PATH, self.cos)
+        except OSError:
+            self._flash("Couldn't save your cosmetics list")
+
+    def _cos_rows(self):
+        q = self.cos_q.get()
+        rows = cos.find(self.cos, q)
+        t, st = self.cos_type.get(), self.cos_status.get()
+        if t != "Everything":
+            rows = [e for e in rows if e.get("type") == t]
+        elif not self.cos_boxes.get():
+            rows = [e for e in rows if e.get("type") != "Mystery boxes"]
+        if st == "Owned":
+            rows = [e for e in rows if e.get("status", "own") == "own"]
+        elif st == "Wanted":
+            rows = [e for e in rows if e.get("status") == "want"]
+        return rows
+
+    def _cos_fill(self):
+        tv = getattr(self, "cos_tree", None)
+        if tv is None:
+            return
+        types = sorted({e.get("type", "Other") for e in self.cos})
+        self.cos_type_cb.configure(values=["Everything"] + types)
+        tv.delete(*tv.get_children())
+        rows = self._cos_rows()
+        key, desc = self.cos_sort_by
+        rows.sort(key=lambda e: str(e.get(key, "") or "").lower(), reverse=desc)
+        for i, e in enumerate(rows):
+            st = e.get("status", "own")
+            mark = "★" if st == "want" else "✔"
+            if e.get("picture"):
+                mark += "📷"
+            tv.insert("", "end", iid=str(self.cos.index(e)), values=(
+                mark, e.get("name", ""), e.get("type", ""), e.get("source", ""), (e.get("when") or "")[:10]),
+                tags=("want",) if st == "want" else (("box",) if e.get("type") == "Mystery boxes" else ()))
+        q = self.cos_q.get().strip()
+        if q:
+            own = [e for e in cos.find(self.cos, q) if e.get("status", "own") == "own"
+                   and e.get("type") != "Mystery boxes"]
+            names = sorted({e["name"] for e in own})
+            self.cos_answer.set(("✔ Yes: " + ", ".join(names[:2]) + (f" and {len(names) - 2} more" if len(names) > 2
+                                                                     else "")) if names else "✘ Not in your list")
+        else:
+            self.cos_answer.set("")
+        s = cos.summary(self.cos)
+        self.cos_sum.set(f"{s['distinct']} cosmetics owned · {s['want']} wanted · {s['boxes']} mystery boxes opened"
+                         + (f" · {s['points']:,} points spent (listed)" if s["points"] else ""))
+
+    def _cos_sort(self, col):
+        k = {"st": "status", "name": "name", "type": "type", "src": "source", "when": "when"}[col]
+        key, desc = self.cos_sort_by
+        self.cos_sort_by = (k, not desc if key == k else k == "when")
+        self._cos_fill()
+
+    def _cos_selected(self):
+        return [self.cos[int(i)] for i in self.cos_tree.selection() if int(i) < len(self.cos)]
+
+    def _cos_import(self):
+        try:
+            text = self.root.clipboard_get()
+        except tk.TclError:
+            text = ""
+        found = cos.parse_mtx(text)
+        if not found:
+            messagebox.showinfo("Exile Advisor", "The clipboard doesn't hold your microtransactions list.\n\n"
+                                "On pathofexile.com: your account page → View microtransactions, then click the "
+                                "page, press Ctrl+A and Ctrl+C, and come back here.")
+            return
+        self.cos, added = cos.merge(self.cos, found)
+        self._cos_save()
+        self._cos_fill()
+        self._flash(f"Imported: {added} new, {len(found) - added} already in your list. "
+                    "Next page? Copy it the same way and import again.", secs=10)
+
+    def _cos_how(self):
+        self.card.show("Import your cosmetics", [
+            ("1. Open pathofexile.com in your browser and go to your account page.", TEXT),
+            ("2. Click View microtransactions (right-hand menu).", TEXT),
+            ("3. Click the page, press Ctrl+A, then Ctrl+C.", TEXT),
+            ("4. Here: Import from clipboard. Repeat for each page (2, 3, …).", TEXT),
+            "---",
+            ("Only new items are added, so import again after you buy something. Your login and the page stay "
+             "in your browser: Exile Advisor only reads what you copy.", DIM),
+            ("Supporter packs: their items are listed one by one with the pack's name under them.", DIM)],
+            sub="from your own account page", secs=60,
+            link=("Open my account page (your browser)", "https://www.pathofexile.com/my-account"))
+
+    def _cos_toggle(self):
+        for e in self._cos_selected():
+            e["status"] = "want" if e.get("status", "own") == "own" else "own"
+        self._cos_save(); self._cos_fill()
+
+    def _cos_add(self):
+        name = simpledialog.askstring("Exile Advisor", "Cosmetic name (for example: Divine Surge Character Effect):",
+                                      parent=self.root)
+        if not name or not name.strip():
+            return
+        own = messagebox.askyesno("Exile Advisor", f"Do you own “{name.strip()}”?\n\nYes = owned, No = on your want list")
+        e = {"name": name.strip(), "source": "added by hand", "price": None, "platform": "",
+             "when": time.strftime("%Y-%m-%d %H:%M:%S"), "type": cos.category(name), "status": "own" if own else "want"}
+        self.cos, _ = cos.merge(self.cos, [e])
+        self._cos_save(); self._cos_fill()
+
+    def _cos_shop(self):
+        sel = self._cos_selected()
+        if not sel:
+            self._flash("Pick a cosmetic first")
+            return
+        self.root.clipboard_clear(); self.root.clipboard_append(sel[0]["name"])
+        webbrowser.open("https://www.pathofexile.com/shop")
+        self._flash("Shop opened in your browser: its name is copied, paste it into the shop's search")
+
+    def _cos_picture(self):
+        sel = self._cos_selected()
+        if not sel:
+            self._flash("Pick a cosmetic first")
+            return
+        e = sel[0]
+        if e.get("picture") and os.path.exists(e["picture"]) and messagebox.askyesno(
+                "Exile Advisor", "Open your picture of it?\n\nNo = pick a different picture"):
+            try:
+                os.startfile(e["picture"])        # Windows: your default image viewer
+            except (AttributeError, OSError):
+                webbrowser.open("file://" + e["picture"])
+            return
+        path = filedialog.askopenfilename(title="Your screenshot of " + e["name"],
+                                          filetypes=[("Pictures", "*.png *.jpg *.jpeg *.bmp *.gif"), ("All files", "*.*")])
+        if path:
+            e["picture"] = path
+            self._cos_save(); self._cos_fill()
+
+    def _cos_remove(self):
+        sel = self._cos_selected()
+        if sel and messagebox.askyesno("Exile Advisor", f"Remove {len(sel)} item(s) from your list?"):
+            self.cos = [e for e in self.cos if e not in sel]
+            self._cos_save(); self._cos_fill()
+
+    # ---------------- Castle War tab (PoE2): a live map while the tab is open
+    def _build_castle_tab(self, nb):
+        ct = ttk.Frame(nb, padding=8)
+        nb.add(ct, text="Castle War")
+        self.castle_tab = ct
+        top = ttk.Frame(ct); top.pack(fill="x")
+        self.castle_head = tk.StringVar(value="Open this tab to load the castle map")
+        ttk.Label(top, textvariable=self.castle_head, style="Gold.TLabel").pack(side="left")
+        ttk.Button(top, text="Refresh", command=lambda: self._castle_load(force=True)).pack(side="right")
+        self.castle_sub = tk.StringVar(value="")
+        ttk.Label(ct, textvariable=self.castle_sub, style="Dim.TLabel").pack(anchor="w")
+        body = ttk.Frame(ct); body.pack(fill="both", expand=True, pady=(6, 0))
+        self.castle_cv = tk.Canvas(body, width=px(640), height=px(360), bg=FIELD, highlightthickness=1,
+                                   highlightbackground=BRONZE_DIM)
+        self.castle_cv.pack(side="left", fill="both", expand=True)
+        self.castle_cv.bind("<Configure>", lambda e: self._castle_draw())
+        side = ttk.Frame(body); side.pack(side="left", fill="both", padx=(8, 0))
+        self.castle_txt = tk.Text(side, wrap="word", width=44, height=22)
+        style_text(self.castle_txt)
+        self.castle_txt.pack(fill="both", expand=True)
+        add_scrollbar(self.castle_txt)
+        lg = ttk.Frame(ct); lg.pack(fill="x", pady=(6, 0))
+        for name, col in market.FACTION_COLOURS.items():
+            tk.Label(lg, text="●", fg=col, bg=BG, font=(F, 12)).pack(side="left")
+            ttk.Label(lg, text=name + "   ").pack(side="left")
+        tk.Label(lg, text="◯", fg=market.YOURS, bg=BG, font=(F, 12)).pack(side="left")
+        ttk.Label(lg, text="yours (outlined)   ").pack(side="left")
+        tk.Label(lg, text="◯", fg=market.HAPPENING, bg=BG, font=(F, 12)).pack(side="left")
+        ttk.Label(lg, text="something happening   ·   click a castle for details").pack(side="left")
+        self.castle_pick = None
+        self.castle_job = None
+        nb.bind("<<NotebookTabChanged>>", lambda e: self._castle_tab_changed(), add="+")
+
+    def _castle_tab_changed(self):
+        try:
+            on = self.nb.select() == str(self.castle_tab)
+        except (tk.TclError, AttributeError):
+            on = False
+        if on:
+            self._castle_load()
+        elif self.castle_job:
+            self.root.after_cancel(self.castle_job)
+            self.castle_job = None
+
+    def _castle_load(self, force=False):
+        """Fetch the castle map (at most every 2 minutes), then again every 3 minutes while the tab stays open."""
+        if not self.settings.get("ggg_feeds", True):
+            self.castle_head.set("GGG's feeds are off (Settings)")
+            return
+        if self.castle_job:
+            self.root.after_cancel(self.castle_job)
+        self.castle_job = self.root.after(180000, self._castle_tab_changed)
+        now = time.time()
+        if (not force and self.castles and now - self.castles[0] < 120
+                and self.castles[2] == self._feed_league()):
+            return self._castle_draw()
+        if self.castles_busy or now < self.castles_next_try:
+            return
+        self.castles_busy = True
+        league, box = self._feed_league(), {}
+        self.castle_head.set("Getting the castle map from GGG…")
+
+        def work():
+            try:
+                box["r"] = market.fetch_castles(league, VERSION)
+            except market.Busy as e:
+                box["wait"] = e.retry_after
+            except Exception as e:
+                box["err"] = str(e)
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll(tries=0):
+            if not box and tries < 60:
+                self.root.after(500, lambda: poll(tries + 1))
+                return
+            self.castles_busy = False
+            if box.get("r") and box["r"].get("data"):
+                self.castles = (time.time(), box["r"], league)
+            elif box.get("wait"):
+                self.castles_next_try = time.time() + box["wait"]
+            self._castle_draw(failed=not (box.get("r") and box["r"].get("data")))
+        poll()
+
+    def _castle_draw(self, failed=False):
+        cv = getattr(self, "castle_cv", None)
+        if cv is None:
+            return
+        cv.delete("all")
+        if not self.castles:
+            if failed:
+                self.castle_head.set("Couldn't load the castle map (check Settings → Trade league, or try later)")
+            return
+        feed = self.castles[1]
+        data = feed.get("data") or []
+        acct = (self.settings.get("castle_account") or "").strip()
+        s = market.castle_summary(feed, acct)
+        fac = s["factions"]
+        self.castle_head.set("   ".join(f"{k} {v['castles']}" for k, v in
+                                       sorted(fac.items(), key=lambda kv: -kv[1]["castles"])))
+        self.castle_sub.set(f"{self._feed_league()} · {s['total']} castles · feed updated "
+                            f"{market.ago(time.time() - s['updated']) if s.get('updated') else '?'} · "
+                            "refreshes every 3 minutes while this tab is open")
+        if not data:
+            return
+        w, h = max(cv.winfo_width(), 200), max(cv.winfo_height(), 150)
+        xs, ys = [c["block_x"] for c in data], [c["block_y"] for c in data]
+        x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+        pad = px(18)
+        sc = min((w - 2 * pad) / max(1, x1 - x0), (h - 2 * pad) / max(1, y1 - y0))
+        ox, oy = (w - sc * (x1 - x0)) / 2, (h - sc * (y1 - y0)) / 2
+        pos = {c["index"]: (ox + (c["block_x"] - x0) * sc, oy + (c["block_y"] - y0) * sc) for c in data}
+        by = {c["index"]: c for c in data}
+        for c in data:
+            for n in c.get("adjacent_castle_indices") or []:
+                if n in pos and n > c["index"]:
+                    enemy = by[n].get("faction") != c.get("faction")
+                    cv.create_line(*pos[c["index"]], *pos[n], fill=BRONZE if enemy else BRONZE_DIM,
+                                   dash=(3, 3) if enemy else None)
+        mine = {c["index"] for c, _ in s["mine"]}
+        flagged = {c["index"] for c, _ in s["flagged"]}
+        r0 = max(4, min(px(9), sc * 0.45))
+        for c in data:
+            x, y = pos[c["index"]]
+            r = r0 * (0.75 + 0.5 * (c.get("relative_strength") or 0))
+            col = market.FACTION_COLOURS.get(c.get("faction"), DIM)
+            tag = f"c{c['index']}"
+            if c["index"] in flagged:
+                cv.create_oval(x - r - 5, y - r - 5, x + r + 5, y + r + 5, outline=market.HAPPENING, width=2,
+                               tags=tag)
+            cv.create_oval(x - r, y - r, x + r, y + r, fill=col, tags=tag,
+                           outline=market.YOURS if c["index"] in mine else BG,
+                              width=3 if c["index"] in mine else 1)
+            if c["index"] == self.castle_pick:
+                cv.create_oval(x - r - 3, y - r - 3, x + r + 3, y + r + 3, outline=GOLD, width=2, tags=tag)
+            cv.tag_bind(tag, "<Button-1>", lambda e, i=c["index"]: self._castle_select(i))
+            cv.tag_bind(tag, "<Enter>", lambda e: cv.configure(cursor="hand2"))
+            cv.tag_bind(tag, "<Leave>", lambda e: cv.configure(cursor=""))
+        self._castle_text(s, acct, by)
+
+    def _castle_select(self, i):
+        self.castle_pick = None if self.castle_pick == i else i
+        self._castle_draw()
+
+    def _castle_text(self, s, acct, by):
+        t = self.castle_txt
+        t.configure(state="normal"); t.delete("1.0", "end")
+        t.tag_configure("h", foreground=GOLD, font=(F, 11, "bold"))
+        t.tag_configure("warn", foreground=WARN)
+        t.tag_configure("up", foreground=UP)
+        t.tag_configure("dim", foreground=DIM)
+        if self.castle_pick is not None and self.castle_pick in by:
+            for i, ln in enumerate(market.castle_details(by[self.castle_pick], by)):
+                t.insert("end", ln + "\n", "h" if i == 0 else None)
+            t.insert("end", "\n")
+        for ln in market.castle_lines(s, acct):
+            if ln == "---":
+                t.insert("end", "\n")
+            else:
+                t.insert("end", ln[0] + "\n", "h" if ln[2] and ln[1] == "gold" else (ln[1] if ln[1] in ("warn", "up", "dim") else None))
+        if not acct:
+            t.insert("end", "\nType your account name in Settings to see your own castles.", "dim")
+        t.configure(state="disabled")
 
     # ---------------- one setup per character
     def _seen_character(self, name, cls=""):
@@ -4734,6 +5584,7 @@ class App:
         style_text(self.skill_txt)
         self.skill_txt.configure(padx=12, pady=10)
         self.skill_txt.pack(side="left", fill="both", expand=True, padx=(8, 0))
+        add_scrollbar(self.skill_txt, after=True)
         for tag, fg, bold in (("h", GOLD, True), ("t", TEXT, False), ("tb", TEXT, True), ("d", DIM, False),
                               ("m", MOD_BLUE, False), ("u", UP, False), ("ub", UP, True), ("w", WARN, False),
                               ("wb", WARN, True)):
@@ -5002,9 +5853,42 @@ Ctrl+C what you get.
 Quick menu → Crafting & selling shows the whole guide. Settings: turn the flags off, mark yourself SSF
 (no trade links, "keep it" instead of "sell it"), or change the trade league.
 """),
+("Prices and the Castle War (PoE2)", """
+Both come from Grinding Gear Games' own public feeds. No login, nothing about you is sent.
+
+Crafting & Trade tab: every exchange price (search and sort), a converter (3 Divine = ? Exalted), and
+the items flagged for crafting or selling, kept between sessions with their tiers and Price check link.
+Castle War tab: a live map of every castle, coloured by faction, yours outlined in white; click one for
+details. It refreshes every 3 minutes, only while the tab is open.
+
+Currency prices: Quick menu → Currency prices shows 1 Divine in Exalts, 1 Chaos in Exalts and the
+biggest markets of the last hour on the in-game Currency Exchange. Ctrl+C any currency, omen, rune or
+soul core and a card shows what it's worth (your whole stack too). Crafting cards show what the orbs in
+their steps cost right now. These are each hour's average trades, so real offers can be higher or lower.
+
+Castle War: Quick menu → Castle War shows each faction's castles, commanders and strength, what's
+happening now, and the latest captures. Type your account name (Name#1234, or just Name) in Settings to
+see your own castles and how many enemy castles border each one.
+
+Prices are downloaded at most once an hour; the castle map only when you open its card. Both use your
+Trade league setting. Settings → untick "Prices and castle war from GGG's public feeds" to turn them off.
+"""),
+("Cosmetics", """
+The Cosmetics tab keeps a checklist of what you own and what you want, for PoE1 and PoE2 together
+(cosmetics belong to your account).
+
+Fill it in one go: on pathofexile.com open your account page → View microtransactions. Click the page,
+press Ctrl+A then Ctrl+C, and click Import from clipboard here. Do the same for each page (2, 3, …).
+Import again after you buy something: only new items are added. Your login stays in your browser.
+
+Do I own this? Type part of a name before you buy. Double-click an item to switch it between owned (✔)
+and wanted (★). Find in shop copies its name and opens the shop in your browser. My picture… attaches
+your own screenshot of it.
+"""),
 ("The quick menu and keys", """
 Ctrl+Shift+E opens a menu at your mouse. Click what you want:
-   Gear goals · Full breakdown · Boss card (in a boss area) · Hide/show
+   Gear goals · Crafting & selling · Currency prices · Castle War ·
+   Full breakdown · Boss card (in a boss area) · Hide/show
    overlays · Vendor search · Update loot filter · Undo last gear change ·
    This session · Cosmetics · Exile Advisor window · Exit (asks first)
 Direct keys:
@@ -5083,17 +5967,20 @@ What it reads: the clipboard once per Ctrl+C you press, the game's log
 Never the screen, never other programs, never your other files.
 Internet: GitHub once a day (NeverSink's filter and "is there a new
 Exile Advisor?"; both can be turned off), PyPI once on first start (the
-hotkey library), and pobb.in only if you paste a Path of
-Building link. Nothing else.
+hotkey library), pobb.in only if you paste a Path of
+Building link, and (PoE2) two public GGG feeds: last hour's Currency
+Exchange prices (at most once an hour) and the castle war (only when you
+open its card). Settings can turn the GGG feeds off. Nothing else.
 Updates: only when you click Update now. It downloads from GitHub,
 checks the published checksum (refuses if it doesn't match), keeps a
 copy of your current version, then restarts. Your gear stays.
 No accounts, no tracking: no analytics, no ads, no sign-in. It never asks
-for your password or session, and never talks to GGG's servers.
+for your password or session, and never logs in to GGG.
 Sharing a report? Self-check's Copy results hides your Windows user name.
 Full details, how to check your download and how to uninstall: the
 README's "Safety, privacy and trust" section.
-Not affiliated with or endorsed by Grinding Gear Games."""),
+This product isn't affiliated with or endorsed by Grinding Gear Games in
+any way."""),
 ]
 
 
