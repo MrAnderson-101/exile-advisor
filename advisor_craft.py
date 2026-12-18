@@ -16,6 +16,9 @@ from urllib.parse import quote
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(HERE, "assets", "craft", "poe2_craft.json")
 DEFAULT_LEAGUE = "Conquerors of Wraeclast"
+DEFAULT_LEAGUES = {"poe2": DEFAULT_LEAGUE, "poe1": "Covens"}     # each game's current trade league
+TRADE_SEARCH = {"poe2": "https://www.pathofexile.com/trade2/search/poe2/",
+                "poe1": "https://www.pathofexile.com/trade/search/"}
 TRADE_URL = "https://www.pathofexile.com/trade2/search/poe2/"
 _DATA = None
 _PATTERNS = None
@@ -381,3 +384,12 @@ GUIDE = [
         "An Omen of Gambling gives the next gamble a 50% chance to cost no gold (and the omen is kept then).",
         "Ctrl+C what you get: the same flags show if it's worth crafting or selling."]),
 ]
+
+
+def unique_trade_url(item, league, game="poe2"):
+    """The official trade site searching for this unique by name and base, cheapest first. Opened in your
+    browser; Exile Advisor never calls the site itself."""
+    q = {"query": {"status": {"option": "online"}, "name": item.name, "type": item.base},
+         "sort": {"price": "asc"}}
+    league = league or DEFAULT_LEAGUES.get(game, DEFAULT_LEAGUE)
+    return TRADE_SEARCH.get(game, TRADE_URL) + quote(league) + "?q=" + quote(json.dumps(q, separators=(",", ":")))

@@ -38,7 +38,8 @@ Needs: Windows 10 or 11, and PoE2 running on that PC (Steam or standalone). Cons
 1. Install **Python 3.10 or newer** (the latest from python.org is best) and tick **"Add python.exe to PATH"** in the installer.
 2. Download `ExileAdvisor.zip` from [Releases](https://github.com/MrAnderson-101/exile-advisor/releases) (under Assets, not "Source code"), right-click it → **Extract All**, then double-click **Run Exile Advisor.bat**. The first start installs one small library.
 3. Set PoE2 to **Windowed Fullscreen** (Options → Graphics). It looks like fullscreen, overlays draw on top, and **Ctrl+Shift+E → Exile Advisor window** brings this window up whenever you need it.
-4. In game, hover each item you're wearing and press **Ctrl+C**. Empty slots fill themselves. That's the setup.
+4. In game, hover each item you're wearing and press **Ctrl+C**. For the first 10 minutes with a character a plain Ctrl+C fills an empty slot (after that, **Ctrl+Alt+C** saves gear, so checking your stash never changes what you wear). *My gear → Gear checklist* shows what's still missing. That's the setup.
+   - **Faster:** import every slot at once from **Path of Building**: in PoB, *Import/Export Build* → import your character from your account (it must be public) → *Generate* and copy the build code → in Exile Advisor, *My gear → Import from Path of Building (paste)*.
 
 ## Using it
 | You do | You get |

@@ -40,6 +40,8 @@ STATS: dict[str, dict] = {
     "int":             {"label": "Intelligence", "norm": 30},
     "spirit":          {"label": "Spirit", "norm": 30},
     "move_speed":      {"label": "Movement Speed", "norm": 25},
+    "move_speed_full": {"label": "Movement Speed (at full life)", "norm": 25},
+    "def_pct_full":    {"label": "% Defences (at full life)", "norm": 80},
     "attack_speed":    {"label": "Attack Speed", "norm": 15},
     "cast_speed":      {"label": "Cast Speed", "norm": 20},
     "crit_chance":     {"label": "Crit Chance", "norm": 30},
@@ -146,6 +148,10 @@ MOD_PATTERNS: list[tuple[re.Pattern, list[str], str]] = [
     (re.compile(rf"^{_N} to all attributes$", re.I), ["str", "dex", "int"], "single"),
     (re.compile(rf"^{_N} to spirit$", re.I), ["spirit"], "single"),
     (re.compile(rf"^{_N}% increased movement speed$", re.I), ["move_speed"], "single"),
+    # conditional bonuses (uniques like Foxshade): counted, at a discount, and labelled "at full life"
+    (re.compile(rf"^{_N}% increased movement speed (?:when|while) on full life$", re.I), ["move_speed_full"], "single"),
+    (re.compile(rf"^{_N}% increased (?:armour|evasion rating|evasion|energy shield|global defences) "
+                rf"(?:when|while) on full life$", re.I), ["def_pct_full"], "single"),
     (re.compile(rf"^{_N}% increased attack speed$", re.I), ["attack_speed"], "single"),
     (re.compile(rf"^{_N}% increased cast speed$", re.I), ["cast_speed"], "single"),
     (re.compile(rf"^{_N}% increased critical hit chance(?: for (?:spells|attacks))?$", re.I), ["crit_chance"], "single"),
@@ -627,13 +633,25 @@ def derive_weights(b: Build, preset: str = "Auto (from my gear)", profile_w: dic
 # ---------------------------------------------------------------------------
 # Scoring
 # ---------------------------------------------------------------------------
+# Bonuses that only apply sometimes count for part of their plain value
+CONDITIONAL = {"move_speed_full": ("move_speed", 0.6), "def_pct_full": ("def_pct", 0.5)}
+
+
+def stat_weight(k: str, weights: dict) -> float:
+    """How much one stat is worth to this build. Movement speed is always worth having, on any slot."""
+    if k in CONDITIONAL:
+        base, part = CONDITIONAL[k]
+        return part * stat_weight(base, weights)
+    wt = weights.get(k, 0)
+    if k == "move_speed":
+        wt = max(wt, MOVE_SPEED_BOOTS_WEIGHT)
+    return wt
+
+
 def score_item(it: Item, weights: dict) -> float:
     s = 0.0
     for k, v in scored_stats(it).items():
-        wt = weights.get(k, 0)
-        if k == "move_speed" and it.item_class == "Boots":
-            wt = max(wt, MOVE_SPEED_BOOTS_WEIGHT)
-        s += wt * v / STATS[k]["norm"]
+        s += stat_weight(k, weights) * v / STATS[k]["norm"]
     return round(s, 2)
 
 
@@ -747,7 +765,7 @@ def evaluate(it: Item, build: Build | None) -> Verdict:
         d = new_st.get(k, 0) - old_st.get(k, 0)
         if abs(d) < 0.01:
             continue
-        wd = d * build.weights.get(k, 0) / STATS[k]["norm"]
+        wd = d * stat_weight(k, build.weights) / STATS[k]["norm"]
         deltas.append((wd, k, d))
     deltas.sort(key=lambda x: -abs(x[0]))
     for wd, k, d in deltas:

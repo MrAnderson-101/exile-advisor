@@ -4,6 +4,43 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.17.2-beta] - 2026-12-18
+
+### Fixed
+- **Flask and charm comparisons:** a flask with mods shows its changed numbers as
+  "Recovers 180 (augmented) Mana…", and those weren't read, so your magic flask counted as recovering
+  nothing and any plain flask looked "Better than yours". Your saved flasks and charms are re-read
+  automatically: nothing to redo.
+- **Wrong defence type isn't a "strong base" any more:** armour boots checked against your evasion or energy
+  shield boots (or the other way round) were tagged KEEP with "Strong base: 38% more defence", because their
+  armour was counted as if it were your kind of defence. Now they get a warning ("Armour base: the one you
+  wear is Evasion/Energy Shield"), no crafting tips and no KEEP, so they're sold or salvaged.
+- **Ctrl+C in your inventory or stash no longer saves items as your gear.** A plain Ctrl+C filled any empty
+  gear slot for as long as one stayed empty, so with a few slots unsaved, checking a helmet in your stash made
+  it "your" helmet. Now that only happens during setup (the first 10 minutes with a new character,
+  or after you click Start setup on the Gear checklist). After that, only **Ctrl+Alt+C** saves gear.
+- **PoE2 1.0 ascendancies are recognised for your character:** the game log writes "Master at Arms", which
+  didn't match Duelist, so the tool thought it was a different character and started an empty gear list.
+  Master-at-Arms, Knight, Assassin, Infiltrator, Martial Artist and Spirit Walker now match their class.
+
+### Added
+- **Gear checklist** (My gear tab): "Saved 6 of 9. Still need: Gloves, Belt, Ring 2", with a **Start setup /
+  Done** button. Setup (a plain Ctrl+C fills empty slots) now lasts 10 minutes, plus 5 more after each save,
+  and ends by itself once everything's saved.
+- **Import from Path of Building:** My gear → *Import from Path of Building (paste)* saves every slot at once
+  from a build code or pobb.in link (*How to import* shows the steps). Your skills are kept.
+- **Conditional bonuses are read:** "20% increased Movement Speed when on Full Life" and "100% increased Evasion
+  Rating when on Full Life" (Foxshade and others) now show as gains, marked "(at full life)", and count for part
+  of their full value, instead of "special effects I can't score". Movement speed now counts on any slot, not
+  just boots.
+- **Uniques get a price check (PoE1 and PoE2):** Ctrl+C any unique, wearable or not, and a card links to the
+  official trade site searching for it by name, cheapest first, in your browser. On SSF it tells you to keep
+  it for another character or vendor it instead.
+- A unique that isn't your weapon type no longer shows "DOWNGRADE -11%": it says "Not your weapon: bow" and
+  KEEP (price-check it first).
+- **Trade league and "I play SSF" are now set per game** (Settings), so a PoE1 SSF character and a PoE2 trade
+  character each get the right advice. PoE1 defaults to the Covens league.
+
 ## [1.17.1-beta] - 2026-12-17
 
 ### Fixed

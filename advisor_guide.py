@@ -332,6 +332,27 @@ def build_basics(p: dict, build=None) -> list[tuple[str, list[str]]]:
     return sec
 
 
+_DEF_NICE = {"Armour": "Armour", "Evasion Rating": "Evasion", "Energy Shield": "Energy Shield"}
+
+
+def defence_types(it) -> set:
+    """Which defences an armour piece's base gives (Armour, Evasion Rating, Energy Shield)."""
+    return {k for k in _DEF_NICE if k in (it.props or {})} if it else set()
+
+
+def defence_clash_with_worn(item, worn) -> str:
+    """'Armour base: your Boots are Evasion/Energy Shield', when they share no defence type ('' otherwise).
+    Catches hybrid builds that defence_mismatch can't judge."""
+    if (not worn or item.item_class not in eng.ARMOUR_CLASSES or item.item_class in {"Foci", "Shields", "Bucklers"}
+            or worn.item_class != item.item_class):
+        return ""
+    has, mine = defence_types(item), defence_types(worn)
+    if has and mine and not (has & mine):
+        return (f"{'/'.join(_DEF_NICE[h] for h in sorted(has))} base: the one you wear is "
+                f"{'/'.join(_DEF_NICE[h] for h in sorted(mine))}, so its defence isn't your kind")
+    return ""
+
+
 def defence_mismatch(item, p: dict) -> str | None:
     """Warn a new player who picks up the wrong armour family."""
     if item.item_class not in eng.ARMOUR_CLASSES or item.item_class in {"Foci", "Shields", "Bucklers"}:
@@ -457,13 +478,19 @@ def evaluate(item, build):
         v.potential, v.craft = "", ""
         return v
     v = eng.evaluate(item, build)
-    if build and build.profile and item.identified:
-        mm = defence_mismatch(item, build.profile)
+    if build and item.identified:
+        mm = defence_mismatch(item, build.profile or {}) or defence_clash_with_worn(
+            item, build.slots.get(eng.weakest_slot(build, item) or ""))
         if mm:
             v.warnings.append(mm)
             if v.label == "UPGRADE":
                 v.label = "UPGRADE*"
                 v.headline = v.headline.replace("UPGRADE", "UPGRADE*", 1)
+    wt = next((w for w in v.warnings if w.startswith("Not your weapon type")), "")
+    if wt and (item.rarity or "").lower() == "unique" and v.label in ("DOWNGRADE", "SIDEGRADE"):
+        # a % against a different weapon type means little; what matters for a unique is what it's worth
+        v.label, v.pct = "INFO", None
+        v.headline = f"Not your weapon: {item.item_class.rstrip('s').lower()}"
     v.summary = explain(v, build)
     v.potential = potential(item, build, v)
     v.tag, v.tag_reason = action_tag(item, build, v)
@@ -500,7 +527,9 @@ def craft_hint(item, build, v) -> str:
     wanted = (v.label.startswith(("UPGRADE", "SIDEGRADE")) or v.tag in ("WEAR", "KEEP")
               or "Strong base" in (v.potential or ""))
     close = v.pct is not None and v.pct > -15
-    if "Not your weapon type" in " ".join(v.warnings) or defence_mismatch(item, build.profile or {}):
+    worn = build.slots.get(eng.weakest_slot(build, item) or "")
+    if ("Not your weapon type" in " ".join(v.warnings) or defence_mismatch(item, build.profile or {})
+            or defence_clash_with_worn(item, worn)):
         return ""
     if item.corrupted:
         return "Corrupted: it can't be crafted, so don't spend currency on it." if wanted else ""
@@ -606,8 +635,11 @@ def potential(item, build, v):
             if pct > 5 and not (v.label.startswith("UPGRADE") and (v.pct or 0) >= pct - 1):
                 notes.append(f"Has {empty} empty socket{'s' if empty > 1 else ''}: with {desc} in "
                              f"{'each' if empty > 1 else 'it'} it would be UPGRADE +{pct:.0f}%.")
-    # White/blue item whose base outclasses yours: good crafting base
-    if (item.rarity or "").lower() in ("normal", "magic") and item.item_class == worn.item_class:
+    # White/blue item whose base outclasses yours: good crafting base (only if it's your kind of defence:
+    # armour boots aren't a "strong base" for an evasion character)
+    if ((item.rarity or "").lower() in ("normal", "magic") and item.item_class == worn.item_class
+            and not defence_clash_with_worn(item, worn)
+            and not defence_mismatch(item, build.profile or {})):
         def base_power(it):
             st = it.stats
             return (build.weights.get("armour_total", 0) * st.get("armour_total", 0) / 200
@@ -942,6 +974,8 @@ ASCENDANCY_CLASS = {
     "oracle": "druid", "shaman": "druid", "assassin": "shadow", "infiltrator": "shadow",
     "master-at-arms": "duelist", "knight": "duelist",
 }
+for _k in list(ASCENDANCY_CLASS):            # the game log writes "Master at Arms": accept every spelling
+    ASCENDANCY_CLASS.setdefault(_k.replace("-", " "), ASCENDANCY_CLASS[_k])
 
 
 def class_overviews(my_class: str = ""):

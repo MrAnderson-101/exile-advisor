@@ -872,5 +872,77 @@ check("two-handed weapons never go in the off hand",
       e.slots_for(_dw, e.parse_game_item("Item Class: Bows\nRarity: Normal\nShortbow\n--------\nItem Level: 5\n"))
       == ["Weapon 1"])
 
+# --- a magic flask's changed numbers carry "(augmented)": the worn flask must still be read
+_wf = e.parse_game_item("Item Class: Mana Flasks\nRarity: Magic\nAged Grand Mana Flask of the Apprentice\n--------\n"
+                        "Recovers 180 (augmented) Mana over 2.50 Seconds\nConsumes 8 (augmented) of 75 Charges on use\n"
+                        "Currently has 75 Charges\n--------\nRequires: Level 16\n--------\nItem Level: 30\n--------\n"
+                        "64% increased Mana Recovered\n16% reduced Charges per use\n")
+_nf = e.parse_game_item("Item Class: Mana Flasks\nRarity: Normal\nGrand Mana Flask\n--------\n"
+                        "Recovers 110 Mana over 2.50 Seconds\nConsumes 10 of 75 Charges on use\n--------\nItem Level: 25\n")
+import advisor_coach as _ac  # noqa: E402
+_fb = e.Build(); _fb.slots["Flask 2"] = _wf
+_fv = _ac.compare_charm_flask(_nf, _fb)
+check("flasks: '(augmented)' numbers are read, so a plain flask isn't called better than your magic one",
+      _ac.charm_flask_stats(_wf).get("recover") == 180 and _fv.label == "DOWNGRADE", (_fv.label, _fv.gains, _fv.losses))
+
+# --- armour boots on an evasion/ES character: not a "strong base" to keep
+_ws = e.parse_game_item("Item Class: Boots\nRarity: Rare\nAmbush Stride\nThreaded Shoes\n--------\nEvasion Rating: 35\n"
+                        "Energy Shield: 15\n--------\nItem Level: 30\n--------\n+30 to maximum Life\n"
+                        "+15% to Lightning Resistance\n10% increased Movement Speed\n")
+_ab = e.parse_game_item("Item Class: Boots\nRarity: Magic\nLayered Bronze Greaves\n--------\nArmour: 100\n--------\n"
+                        "Item Level: 33\n--------\n+10 to Strength\n")
+_bb = e.Build(); _bb.slots["Boots"] = _ws
+_bv = g.evaluate(_ab, _bb)
+check("armour boots vs your evasion/ES boots: no 'strong base', no KEEP, and a warning says why",
+      "Strong base" not in (_bv.potential or "") and _bv.tag != "KEEP"
+      and any("isn't your kind" in w for w in _bv.warnings), (_bv.tag, _bv.potential, _bv.warnings))
+
+# --- uniques that aren't your weapon: no misleading %, and a price-check link per game
+import advisor_craft as _cr2  # noqa: E402
+_ub = e.parse_game_item("Item Class: Bows\nRarity: Unique\nSplinterheart\nRecurve Bow\n--------\n"
+                        "Physical Damage: 38-79\nAttacks per Second: 1.10\n--------\nItem Level: 30\n--------\n"
+                        "154% increased Physical Damage\n+59 to Accuracy Rating\n23% increased Projectile Speed\n"
+                        "Projectiles Split towards +2 targets\n")
+_sb = e.Build(); _sb.slots["Weapon 1"] = e.parse_game_item(
+    "Item Class: Two Hand Swords\nRarity: Rare\nShiversting\nBastard Sword\n--------\nPhysical Damage: 30-60\n"
+    "Attacks per Second: 1.20\n--------\nItem Level: 30\n--------\n+60 to Accuracy Rating\n")
+_uv = g.evaluate(_ub, _sb)
+check("a unique that isn't your weapon type: no DOWNGRADE %, just 'Not your weapon', tagged KEEP to price-check",
+      _uv.label == "INFO" and _uv.pct is None and _uv.headline.startswith("Not your weapon") and _uv.tag == "KEEP",
+      (_uv.label, _uv.headline, _uv.tag))
+_u1 = _cr2.unique_trade_url(_ub, "", "poe1")
+_u2 = _cr2.unique_trade_url(_ub, "", "poe2")
+check("unique price check: PoE1 and PoE2 trade sites, current league, searched by name and base",
+      _u1.startswith("https://www.pathofexile.com/trade/search/Covens?q=") and "Splinterheart" in _u1
+      and _u2.startswith("https://www.pathofexile.com/trade2/search/poe2/Conquerors%20of%20Wraeclast?q="))
+try:
+    import exile_advisor as _ea4
+    _old = {"trade_league": "HC Conquerors of Wraeclast", "ssf": False, "per_game": {"poe2": {"log_path": "a"},
+                                                                                    "poe1": {"log_path": "b"}}}
+    _ea4.split_game_settings(_old, "poe1")
+    check("trade league and SSF are kept per game; older shared values become PoE2's",
+          _old["per_game"]["poe2"].get("trade_league") == "HC Conquerors of Wraeclast" and "trade_league" not in _old)
+except ImportError as _e:
+    print("  skip  per-game trade league (", _e, ")")
+
+try:
+    import exile_advisor as _ea5
+    check("1.0 ascendancies match their class however the log spells them (Master at Arms = Duelist)",
+          _ea5.same_class("Duelist", "Master at Arms") and _ea5.same_class("Master-at-Arms", "Duelist")
+          and _ea5.same_class("Spirit Walker", "Huntress") and not _ea5.same_class("Knight", "Ranger"))
+except ImportError as _e:
+    print("  skip  ascendancy names (", _e, ")")
+check("class card: 'Master at Arms' from the log finds the Duelist", g.class_overviews("Master at Arms")[0][0] == "Duelist")
+
+# --- conditional unique bonuses ("when on Full Life") are read and counted, at a discount
+_fx = e.parse_game_item("Item Class: Body Armours\nRarity: Unique\nFoxshade\nQuilted Vest\n--------\nEvasion Rating: 131\n"
+                        "--------\nItem Level: 30\n--------\n+82 to Evasion Rating\n+24 to Dexterity\n"
+                        "20% increased Movement Speed when on Full Life\n100% increased Evasion Rating when on Full Life\n"
+                        "--------\nTo catch an animal, think like an animal.\n")
+check("'when on Full Life' bonuses are read (no 'can't score' warning) and count for part of their value",
+      not _fx.unknown and _fx.stats.get("move_speed_full") == 20 and _fx.stats.get("def_pct_full") == 100
+      and 0 < e.stat_weight("move_speed_full", {}) < e.stat_weight("move_speed", {}))
+check("movement speed counts on any slot, not just boots", e.stat_weight("move_speed", {}) > 0)
+
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

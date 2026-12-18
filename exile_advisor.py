@@ -79,8 +79,9 @@ GAME_NAME = "Path of Exile 2"
 # places) is shared.
 GAME_KEYS = {"characters": None, "current_char": None, "log_path": "", "base_filter": "", "extra_bases": "", "min_ilvl": 1, "f_base": None, "f_strict": None,
              "f_style": None, "f_theme": None, "search_preset": None, "custom_search": None, "ns_checked": None,
-             "weights_locked": None, "level_override": None}
-SETUP_MINUTES = 30
+             "weights_locked": None, "level_override": None, "trade_league": None, "ssf": None}
+GAME_KEYS_ADDED = ("trade_league", "ssf")     # once shared, now per game: older settings were PoE2's
+SETUP_MINUTES = 10       # first-time setup: a plain Ctrl+C fills empty gear slots (each save adds 5 more)
 # Extra hotkeys: every one of them acts only on Exile Advisor itself, never on the game.
 EXTRA_HOTKEYS = [
     ("app_hotkey", "ctrl+shift+e", "Quick menu (goals, hide, move, filter, vendor search…)", "menu"),
@@ -91,7 +92,7 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.17.1-beta"
+VERSION = "1.17.2-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
@@ -119,12 +120,16 @@ ASCENDANCY_BASE = {
     "Stormweaver": "Sorceress", "Chronomancer": "Sorceress", "Disciple of Varashta": "Sorceress",
     "Infernalist": "Witch", "Blood Mage": "Witch", "Lich": "Witch", "Abyssal Lich": "Witch",
     "Witchhunter": "Mercenary", "Gemling Legionnaire": "Mercenary", "Tactician": "Mercenary",
-    "Invoker": "Monk", "Acolyte of Chayula": "Monk", "Oracle": "Druid", "Shaman": "Druid"}
+    "Invoker": "Monk", "Acolyte of Chayula": "Monk", "Martial Artist": "Monk", "Oracle": "Druid", "Shaman": "Druid",
+    "Spirit Walker": "Huntress", "Master-at-Arms": "Duelist", "Knight": "Duelist", "Assassin": "Shadow",
+    "Infiltrator": "Shadow"}
+_ASC_NORM = {re.sub(r"[^a-z]", "", k.lower()): v for k, v in ASCENDANCY_BASE.items()}
 
 
 def same_class(a, b):
     """Same character class family ('Deadeye' and 'Ranger' match). Unknown ascendancies only match by name."""
-    base = lambda c: ASCENDANCY_BASE.get((c or "").strip(), (c or "").strip())  # noqa: E731
+    # "Master at Arms", "Master-at-Arms" and "master-at-arms" are the same ascendancy
+    base = lambda c: _ASC_NORM.get(re.sub(r"[^a-z]", "", (c or "").lower()), (c or "").strip())  # noqa: E731
     return base(a).lower() == base(b).lower()
 
 
@@ -134,6 +139,9 @@ def split_game_settings(settings, game):
     pg = settings.setdefault("per_game", {})
     if "poe2" not in pg:                       # first run with game select: what's there now was PoE2's
         pg["poe2"] = {k: settings[k] for k in GAME_KEYS if k in settings}
+    for k in GAME_KEYS_ADDED:                  # settings that used to be shared belonged to PoE2
+        if k in settings and k not in pg["poe2"] and not any(k in v for v in pg.values()):
+            pg["poe2"][k] = settings[k]
     for k in GAME_KEYS:
         settings.pop(k, None)
     for k, v in pg.get(game, {}).items():
@@ -2542,6 +2550,18 @@ class App:
         ttk.Label(crow, text="Each character keeps its own gear, skills and stats. Switches by itself when the "
                              "game log shows you on another character.", style="Dim.TLabel").pack(side="left")
         self._chars_refresh()
+        ck = ttk.LabelFrame(bt, text=" Gear checklist ", padding=6)
+        ck.pack(fill="x", pady=(0, 6))
+        self.check_text = tk.StringVar()
+        ttk.Label(ck, textvariable=self.check_text, wraplength=px(860), justify="left").pack(anchor="w")
+        cr = ttk.Frame(ck); cr.pack(fill="x", pady=(4, 0))
+        self.setup_text = tk.StringVar()
+        ttk.Label(cr, textvariable=self.setup_text, style="Dim.TLabel").pack(side="left")
+        self.setup_btn = ttk.Button(cr, text="Start setup", command=self._toggle_setup)
+        self.setup_btn.pack(side="left", padx=8)
+        ttk.Button(cr, text="How to import from Path of Building", command=self._pob_how).pack(side="right")
+        ttk.Button(cr, text="Import from Path of Building (paste)", command=self._pob_import).pack(side="right", padx=6)
+        self.root.after(1000, self._refresh_checklist)
         grow = ttk.Frame(bt); grow.pack(fill="x")
         ttk.Label(grow, text="What you're wearing", style="Gold.TLabel").pack(side="left")
         ttk.Button(grow, text="Remove selected", command=self._remove_slot).pack(side="right")
@@ -2557,7 +2577,7 @@ class App:
         # Manual capture
         cap = ttk.LabelFrame(adv, text=" Capture gear manually ", padding=6)
         cap.pack(fill="x")
-        ttk.Label(cap, text="Not needed normally: empty slots fill themselves, and Ctrl+Alt+C saves an item "
+        ttk.Label(cap, text="Not needed normally: Start setup (Gear checklist) fills empty slots, and Ctrl+Alt+C saves an item "
                             "as worn. Start/Stop force-saves every item you copy.",
                   justify="left", style="Dim.TLabel", wraplength=px(820)).pack(anchor="w")
         crow = ttk.Frame(cap); crow.pack(fill="x", pady=4)
@@ -2763,7 +2783,8 @@ class App:
                                          self._save_settings(), self._restart())).pack(side="right")
         cf = ttk.Frame(stf, padding=6); cf.pack(fill="x")
         self.craft_var = tk.BooleanVar(value=self.settings.get("craft_alerts", True))
-        ttk.Checkbutton(cf, text="Flag items worth crafting or selling (PoE2)", variable=self.craft_var,
+        ttk.Checkbutton(cf, text="Flag items worth crafting or selling" + (" (PoE2)" if GAME == "poe2" else
+                        ": price-check uniques"), variable=self.craft_var,
                         command=lambda: (self.settings.__setitem__("craft_alerts", self.craft_var.get()),
                                          self._save_settings())).pack(side="left")
         self.ssf_var = tk.BooleanVar(value=self.settings.get("ssf", False))
@@ -2771,7 +2792,7 @@ class App:
                         command=lambda: (self.settings.__setitem__("ssf", self.ssf_var.get()),
                                          self._save_settings())).pack(side="left", padx=12)
         ttk.Label(cf, text="Trade league:").pack(side="left")
-        self.league_var = tk.StringVar(value=self.settings.get("trade_league") or craft.DEFAULT_LEAGUE)
+        self.league_var = tk.StringVar(value=self._trade_league())
         le = ttk.Entry(cf, textvariable=self.league_var, width=24)
         le.pack(side="left", padx=4)
         le.bind("<FocusOut>", lambda e: (self.settings.__setitem__("trade_league", self.league_var.get().strip()),
@@ -3927,8 +3948,10 @@ class App:
         for s in order:
             it = self.build.slots.get(s)
             if it is None:
-                if s in guide.GEAR_SLOTS:
-                    self.slots_list.insert("end", f"   {s:<12} (empty: Ctrl+C the item you wear here)")
+                if s == "Weapon 2":
+                    self.slots_list.insert("end", f"   {s:<12} (empty: only if you use an off hand)")
+                elif s in guide.GEAR_SLOTS:
+                    self.slots_list.insert("end", f"   {s:<12} (empty: Ctrl+Alt+C the item you wear here)")
                 continue
             mark = "✓" if it.raw else "⟳"
             if s.startswith(("Flask", "Charm")):
@@ -3942,6 +3965,8 @@ class App:
         self.vendor_var.set(self.current_search()[1])
         self._refresh_basics()
         self._refresh_home()
+        if getattr(self, "check_text", None) is not None:
+            self._refresh_checklist(again=False)
 
     # ---- own gear capture
     def _ensure_build(self):
@@ -3969,11 +3994,14 @@ class App:
             return
         self.undo_stack.append((slot, before.get(slot)))
         if auto_setup:
-            self.setup_until = max(self.setup_until, time.monotonic() + 10 * 60)
+            self.setup_until = max(self.setup_until, time.monotonic() + 5 * 60)
         self._recalc_and_save()
-        n = self._gear_count()
-        note = (f"{n} of 10 gear slots saved. Keep going with what you're wearing."
-                if n < 10 else "All gear saved. You're set: Ctrl+C anything to compare.")
+        miss = self._missing_slots()
+        n = len(guide.GEAR_SLOTS) - 1 - len(miss)
+        note = (f"{n} of {len(guide.GEAR_SLOTS) - 1} saved. Still to do: {', '.join(miss)}." if miss
+                else "All gear saved. You're set: Ctrl+C anything to compare.")
+        if not miss:
+            self.setup_until = 0         # setup's done: from now on Ctrl+C only compares
         v = eng.Verdict("INFO", f"Saved as your {slot}", None, [], [], [note])
         self.overlay.show(item, v)
 
@@ -4057,9 +4085,92 @@ class App:
             return 0
         return sum(1 for s in self.build.slots if not s.startswith(("Flask", "Charm")))
 
+    def _missing_slots(self):
+        """Gear slots not saved yet. The off hand only counts if you use one (one-handed weapon, shield, quiver)."""
+        have = self.build.slots if self.build else {}
+        return [s_ for s_ in guide.GEAR_SLOTS if s_ != "Weapon 2" and s_ not in have]
+
+    def _refresh_checklist(self, again=True):
+        """My gear → Gear checklist: what's saved, what's missing, and whether setup is on."""
+        if getattr(self, "check_text", None) is None:
+            return
+        miss = self._missing_slots()
+        total = len(guide.GEAR_SLOTS) - 1
+        if not miss:
+            txt = f"✔ All {total} saved for this character."
+        else:
+            txt = f"Saved {total - len(miss)} of {total}. Still need: " + ", ".join(miss) + "."
+        if self.build and "Weapon 2" not in self.build.slots:
+            txt += "   Off hand (shield, quiver, second weapon): only if you use one."
+        self.check_text.set(txt)
+        left = int(self.setup_until - time.monotonic())
+        if left > 0:
+            self.setup_text.set(f"Setup is on: a plain Ctrl+C on what you're wearing fills an empty slot "
+                                f"({max(1, left // 60)} min left).")
+            self.setup_btn.configure(text="Done")
+        else:
+            self.setup_text.set("Ctrl+Alt+C on an item you're wearing saves it. Or start setup to fill the list "
+                                "with plain Ctrl+C.")
+            self.setup_btn.configure(text="Start setup")
+        if again:
+            self.root.after(15000, self._refresh_checklist)
+
+    def _toggle_setup(self):
+        if time.monotonic() < self.setup_until:
+            self.setup_until = 0
+            self._flash("Setup done: Ctrl+C now only compares. Ctrl+Alt+C saves what you wear.")
+        else:
+            self.setup_until = time.monotonic() + SETUP_MINUTES * 60
+            self._flash("Setup on: hover each item you're wearing and press Ctrl+C. Don't check other items "
+                        "until you click Done.", secs=8)
+        self._refresh_checklist(again=False)
+
+    def _pob_how(self):
+        self.card.show("Import your gear from Path of Building", [
+            ("1. Open Path of Building (the PoE2 version for PoE2, the original for PoE1).", TEXT),
+            ("2. Import/Export Build → Import from: your account name → pick this character → Import "
+             "(your character must be public in your account's privacy settings).", TEXT),
+            ("3. Import/Export Build → Generate (or Share) → Copy the build code.", TEXT),
+            ("4. Here: My gear → Import from Path of Building (paste).", TEXT),
+            "---",
+            ("All your gear is saved in one go. Do it again after big gear changes, or just Ctrl+Alt+C the new "
+             "piece.", DIM),
+            ("A pobb.in link to a build works too.", DIM)],
+            sub="every slot at once", secs=90)
+
+    def _pob_import(self):
+        try:
+            code = self.root.clipboard_get().strip()
+        except tk.TclError:
+            code = ""
+        if not code or code.startswith("Item Class:") or len(code) < 40:
+            self._pob_how()
+            self._flash("Copy your build code in Path of Building first, then click Import again")
+            return
+        who = self.settings.get("current_char") or "this character"
+        if self.build and self.build.slots and not messagebox.askyesno(
+                "Exile Advisor", f"Replace {who}'s saved gear with the build you copied from Path of Building?"):
+            return
+        try:
+            nb_ = eng.load_build_from_pob(code, getattr(self, "preset", None) and self.preset.get() or "Auto (from my gear)")
+        except Exception as e:
+            messagebox.showerror("Exile Advisor", f"That doesn't look like a Path of Building code or link:\n{e}")
+            return
+        if self.build:
+            nb_.gems = self.build.gems or nb_.gems       # keep the skills you've already told us about
+        self.build = nb_
+        eng.save_build(self.build, BUILD_PATH)
+        self.undo_stack = []
+        self.setup_until = 0
+        self._refresh_build_view()
+        self._refresh_checklist(again=False)
+        self._flash(f"Imported from Path of Building: {len(self.build.slots)} items saved for {who}")
+
     def _setup_active(self):
-        # Any empty gear slot gets filled by the next matching item you copy.
-        return self._gear_count() < 10
+        """First-time setup: for a while after you start (or switch to) a character with little gear saved,
+        a plain Ctrl+C on an item for an empty slot saves it as worn. After that only Ctrl+Alt+C saves gear,
+        so checking items in your inventory or stash never changes what you wear."""
+        return time.monotonic() < self.setup_until
 
     def _slot_empty_for(self, item, wearing=False):
         """Is there an empty slot this item would fill? wearing=True (Ctrl+Alt+C, "I'm wearing this") lets a
@@ -4397,8 +4508,9 @@ class App:
         b = self.build
         wl = px(820)
         if not b or self._gear_count() < 3:
-            tk.Label(card.body, text="First time? Hover each item you're wearing and press Ctrl+C. Empty slots "
-                                     "fill themselves, and this card fills in with what to fix first.",
+            tk.Label(card.body, text="First time? Hover each item you're wearing and press Ctrl+C (the first 10 "
+                                     "minutes fill empty slots), or import your gear from Path of Building on the "
+                                     "My gear tab. This card then fills in with what to fix first.",
                      bg=BG2, fg=TEXT, font=(F, 10), wraplength=wl, justify="left").pack(anchor="w")
             return
         G = guide.slot_goals(b)
@@ -4605,8 +4717,8 @@ class App:
             self._show_worn(item)             # comparing it with itself would only say "SIDEGRADE"
             return
         # An empty slot means "this is what I'm wearing"
-        elif item.identified and self._slot_empty_for(item) and (
-                self._setup_active() or item.item_class in ("Life Flasks", "Mana Flasks", "Charms")):
+        elif item.identified and self._slot_empty_for(item) and self._setup_active() and (
+                self._gear_count() < 10 or item.item_class in ("Life Flasks", "Mana Flasks", "Charms")):
             self._capture(item, auto_setup=True)
             return
         # Same UPGRADE item copied twice within 3 minutes = you equipped it
@@ -4647,6 +4759,8 @@ class App:
         if cr:
             self._show_craft_card(item, cr)
             self._remember_flag(item, cr)
+        else:
+            self._unique_card(item, v)
 
     # ---------------- Crafting & Selling
     def _craft_check(self, item):
@@ -4655,7 +4769,7 @@ class App:
             return None
         try:
             cr = craft.assess(item, ssf=self.settings.get("ssf", False),
-                              league=self.settings.get("trade_league") or craft.DEFAULT_LEAGUE)
+                              league=self._trade_league())
         except Exception:
             import traceback
             log_error("craft check", traceback.format_exc())
@@ -4683,7 +4797,28 @@ class App:
         return GAME == "poe2" and self.settings.get("ggg_feeds", True)
 
     def _feed_league(self):
-        return (self.settings.get("trade_league") or craft.DEFAULT_LEAGUE).strip()
+        return self._trade_league()
+
+    def _trade_league(self):
+        """This game's trade league (Settings), or its current league."""
+        return (self.settings.get("trade_league") or craft.DEFAULT_LEAGUES.get(GAME, craft.DEFAULT_LEAGUE)).strip()
+
+    def _unique_card(self, item, v):
+        """A unique, wearable or not: say how to find out what it's worth (the trade site, in your browser)."""
+        if (item.rarity or "").lower() != "unique" or not item.identified or not self.settings.get("craft_alerts", True):
+            return
+        if self.settings.get("ssf", False):
+            lines = [("You play SSF, so no trading: keep it if another character could use it, otherwise sell it "
+                      "to a vendor or disenchant it.", TEXT)]
+            self.card.show(item.display[:46], lines, sub="Unique", secs=20)
+            return
+        lines = [("Uniques can be worth a lot even if you can't use them. See what it sells for before you "
+                  "vendor it.", TEXT),
+                 (f"Searches {self._trade_league()} for “{item.name}”, cheapest first. Ignore listings far "
+                  "below the rest: compare a few.", DIM)]
+        self.card.show(item.display[:46], lines, sub="Unique: worth a price check", secs=40,
+                       link=("💰 Price check on the trade site (opens your browser)",
+                             craft.unique_trade_url(item, self._trade_league(), GAME)))
 
     def _load_prices(self):
         """Last hour's prices saved on disk, so values show instantly after a restart."""
@@ -5034,7 +5169,7 @@ class App:
         if item is not None:
             try:
                 cr = craft.assess(item, ssf=self.settings.get("ssf", False),
-                                  league=self.settings.get("trade_league") or craft.DEFAULT_LEAGUE)
+                                  league=self._trade_league())
             except Exception:
                 cr = None
         return f_, cr
@@ -5484,6 +5619,8 @@ class App:
         fresh = self.build is None
         if self.build:
             self._dedupe_slots()
+        # little gear saved for this character: the next half hour is setup (Ctrl+C fills empty slots)
+        self.setup_until = (time.monotonic() + SETUP_MINUTES * 60) if self._gear_count() < 6 else 0
         self.undo_stack = []
         self.settings["current_char"] = name
         self._save_settings()
@@ -5771,7 +5908,10 @@ HOWTO = [
 1. Start PoE2 in Windowed Fullscreen (Options → Graphics). It looks like
    fullscreen, and the panels draw on top of it.
 2. Open your inventory, hover each item you're wearing and press Ctrl+C.
-   A popup confirms each one. Empty slots fill themselves.
+   A popup confirms each one. For the first 10 minutes with a character, a
+   plain Ctrl+C fills an empty slot; after that, Ctrl+Alt+C saves gear. My gear
+   → Gear checklist shows what's still missing (Start setup turns it on again).
+   Or: My gear → Import from Path of Building, for every slot at once.
 3. Home → Make my loot filter, then in the game: Options → Game → Item Filter
    → ExileAdvisor → Save.
 4. Played on another platform (like PS5)? Home → Set my level… once.

@@ -165,6 +165,8 @@ _INSTANT = re.compile(r"(\d+)% of Recovery applied Instantly", re.I)
 def charm_flask_stats(it) -> dict:
     """What a charm or flask does, from its Ctrl+C text. Property lines already include its own mods."""
     text = it.raw or "\n".join(it.mod_lines)
+    # a flask with mods shows its changed numbers as "Recovers 180 (augmented) Mana over 2.50 Seconds"
+    text = re.sub(r"\s*\((?:augmented|unmet)\)", "", text, flags=re.I)
     d = {}
     if m := _LASTS.search(text):
         d["duration"] = float(m.group(1))
