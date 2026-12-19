@@ -854,8 +854,9 @@ class Card:
         self.win = None
         self.job = None
 
-    def show(self, title, lines, sub="", secs=14, link=None):
-        """lines: (text, colour) or (text, colour, bold); "---" is a divider. link: (text, url or function)."""
+    def show(self, title, lines, sub="", secs=14, link=None, choices=None):
+        """lines: (text, colour) or (text, colour, bold); "---" is a divider. link: (text, url or function).
+        choices: [(text, function, selected)] shown as a row of buttons; clicking one runs it."""
         self.hide()
         ow = OrnateWindow(self.root)
         w, b = ow.w, ow.body
@@ -875,14 +876,28 @@ class Card:
         if link:
             link_lab = tk.Label(b, text="↗ " + link[0], fg=MOD_BLUE, bg=BG, font=(F, 9, "underline"), cursor="hand2")
             link_lab.pack(pady=(8, 0))
+        choice_labs = []
+        if choices:
+            row = tk.Frame(b, bg=BG)
+            row.pack(pady=(8, 0))
+            for text, fn, sel in choices:
+                lab = tk.Label(row, text=("● " if sel else "") + text, fg=BG if sel else GOLD,
+                               bg=GOLD if sel else BG3, font=(F, 10, "bold"), padx=10, pady=4, cursor="hand2",
+                               highlightthickness=1, highlightbackground=BRONZE)
+                lab.pack(side="left", padx=4)
+                choice_labs.append((lab, fn))
         tk.Label(b, text="click to close · drag to move", fg=FAINT, bg=BG, font=(F, 8)).pack(pady=(6, 2))
         ow.finalize(title, sub, min_w=px(340), center=True)
 
         def clicked():
-            hit = link_lab is not None and getattr(ow, "pressed", None) is link_lab
+            pressed = getattr(ow, "pressed", None)
+            hit = link_lab is not None and pressed is link_lab
+            pick = next((fn for lab, fn in choice_labs if pressed is lab), None)
             self.hide()
             if hit:
                 link[1]() if callable(link[1]) else webbrowser.open(link[1])
+            elif pick:
+                pick()
 
         def moved(x, y):
             self.settings["pos_card"] = [x, y]
@@ -2565,8 +2580,11 @@ class App:
         grow = ttk.Frame(bt); grow.pack(fill="x")
         ttk.Label(grow, text="What you're wearing", style="Gold.TLabel").pack(side="left")
         ttk.Button(grow, text="Remove selected", command=self._remove_slot).pack(side="right")
+        self.move_btn = ttk.Button(grow, text="Move weapon to set…", command=self._move_weapon_menu)
+        self.move_btn.pack(side="right", padx=(6, 0))
         ttk.Button(grow, text="Undo last gear change", command=self._undo_gear).pack(side="right", padx=6)
-        ttk.Label(bt, text="✓ = up to date.   ⟳ = saved by an older version: Ctrl+C it once in game to refresh.",
+        ttk.Label(bt, text="✓ = up to date.   ⟳ = saved by an older version: Ctrl+C it once in game to refresh.   "
+                           "Weapon sets: switch to set II or III in game and Ctrl+Alt+C that weapon.",
                   style="Dim.TLabel").pack(anchor="w", pady=(2, 4))
         self.slots_list = tk.Listbox(bt, height=14)
         style_text(self.slots_list, mono=True)
@@ -3936,6 +3954,13 @@ class App:
         self._refresh_build_view()
         self._flash(f"Loaded {self.build.name} - {len(self.build.slots)} slots")
 
+    def _list_weapon_sets(self):
+        for s_ in eng.WEAPON_SET_SLOTS:
+            it = self.build.weapon_sets.get(s_)
+            if it:
+                self.slots_list.insert("end", f" {'✓' if it.raw else '⟳'} {s_:<14} {it.display[:44]:<44} "
+                                              f"score {eng.score_item(it, self.build.weights):.2f}")
+
     def _refresh_build_view(self):
         self.slots_list.delete(0, "end")
         self.weights_txt.delete("1.0", "end")
@@ -3952,6 +3977,8 @@ class App:
                     self.slots_list.insert("end", f"   {s:<12} (empty: only if you use an off hand)")
                 elif s in guide.GEAR_SLOTS:
                     self.slots_list.insert("end", f"   {s:<12} (empty: Ctrl+Alt+C the item you wear here)")
+                if s == "Weapon 2":
+                    self._list_weapon_sets()
                 continue
             mark = "✓" if it.raw else "⟳"
             if s.startswith(("Flask", "Charm")):
@@ -3959,6 +3986,8 @@ class App:
             else:
                 shown = f"score {eng.score_item(it, self.build.weights):.2f}"
             self.slots_list.insert("end", f" {mark} {s:<12} {it.display[:46]:<46} {shown}")
+            if s == "Weapon 2":
+                self._list_weapon_sets()
         lines = [f"{k:<18} {v:<5}  # {eng.STATS[k]['label']}" for k, v in
                  sorted(self.build.weights.items(), key=lambda kv: -kv[1]) if k in eng.STATS]
         self.weights_txt.insert("1.0", "\n".join(lines))
@@ -4004,6 +4033,8 @@ class App:
             self.setup_until = 0         # setup's done: from now on Ctrl+C only compares
         v = eng.Verdict("INFO", f"Saved as your {slot}", None, [], [], [note])
         self.overlay.show(item, v)
+        if slot == "Weapon 1" and item.item_class in eng.WEAPON_CLASSES:
+            self._weapon_set_card(item, slot)
 
     def _auto_filter(self):
         if self.settings.get("filter_made"):
@@ -4027,15 +4058,65 @@ class App:
             self._flash(f"{item.item_class}: not something you wear")
             return
         if self._already_worn(item):
-            slot = self._refresh_if_worn(item) or next(
-                s_ for s_, it in self.build.slots.items() if it.name == item.name and it.base == item.base)
+            slot = self._refresh_if_worn(item) or self._worn_slot(item)
             v = eng.Verdict("INFO", f"Already saved as your {slot}", None, [], [], ["Up to date."])
             self.overlay.show(item, v)
+            return
+        if eng.is_set_weapon(self.build, item):
+            self._capture_set_weapon(item)
             return
         if self._slot_empty_for(item, wearing=True):
             self._capture(item)
             return
         self._equip(item, note="Saved with Ctrl+Alt+C. Wrong slot or item? Undo it on the My gear tab.")
+
+    def _capture_set_weapon(self, item):
+        """Ctrl+Alt+C on a weapon that isn't your main one: it's one of your other weapon sets (II, III)."""
+        slot, prev = eng.capture_weapon_set(self.build, item)
+        self.undo_stack.append(("set:" + slot, prev))
+        self._recalc_and_save()
+        main = self.build.slots.get("Weapon 1")
+        notes = [f"Your main weapon (set I) stays {main.display if main else 'empty'}."]
+        if prev:
+            notes.append(f"Replaced {prev.display} in {slot}. Wrong one? Undo on the My gear tab.")
+        v = eng.Verdict("INFO", f"Saved as your {slot}", None, [], [], notes)
+        self.overlay.show(item, v)
+        self._weapon_set_card(item, slot)
+
+    def _weapon_set_card(self, item, slot):
+        """Which weapon set is it in? The game doesn't say, so we guess and you can fix it with one click."""
+        names = {"Weapon 1": "Set I (main)", "Weapon set II": "Set II", "Weapon set III": "Set III"}
+        self.card.show(item.display[:46], [
+            (f"Saved in {names[slot]}. Wrong set? Click the right one. Comparisons use the weapon of the "
+             "same type, so a new spear is checked against your spear.", TEXT)],
+            sub="Which weapon set is it in?", secs=20,
+            choices=[(names[p], (lambda p=p: self._move_weapon(slot, p)), p == slot) for p in eng.WEAPON_PLACES])
+
+    def _move_weapon(self, src, dst):
+        if src == dst or not self.build:
+            return
+        if eng.swap_weapon_places(self.build, src, dst):
+            self.undo_stack.append((f"swap:{src}|{dst}", None))
+            self._recalc_and_save()
+            moved = self.build.slots.get("Weapon 1") if dst == "Weapon 1" else self.build.weapon_sets.get(dst)
+            self._flash(f"{moved.display if moved else 'Weapon'} is now in "
+                        f"{'set I (main)' if dst == 'Weapon 1' else dst.replace('Weapon s', 's')}")
+
+    def _move_weapon_menu(self, event=None):
+        """My gear → Move weapon to…: put the selected weapon in set I, II or III."""
+        if not self.build:
+            return
+        sel = self.slots_list.curselection()
+        line = self.slots_list.get(sel[0])[3:] if sel else ""
+        src = next((p for p in sorted(eng.WEAPON_PLACES, key=len, reverse=True) if line.startswith(p)), None)
+        if src is None:
+            self._flash("Pick Weapon 1 or a Weapon set line in the list first")
+            return
+        m = tk.Menu(self.root, tearoff=0, bg=BG2, fg=TEXT, activebackground=BRONZE, activeforeground="#fff3d6")
+        for p, label in zip(eng.WEAPON_PLACES, ("Set I (main weapon)", "Set II", "Set III")):
+            m.add_command(label=("● " if p == src else "   ") + label, command=lambda p=p: self._move_weapon(src, p))
+        w = self.move_btn
+        m.tk_popup(w.winfo_rootx(), w.winfo_rooty() + w.winfo_height())
 
     def _equip(self, item, note=None):
         b = self.build
@@ -4057,7 +4138,17 @@ class App:
             self._flash("Nothing to undo")
             return
         slot, prev = self.undo_stack.pop()
-        if prev is None:
+        if slot.startswith("swap:"):                     # undo moving a weapon between sets: swap back
+            a_, b_ = slot[5:].split("|")
+            eng.swap_weapon_places(self.build, a_, b_)
+            slot = "weapon sets"
+        elif slot.startswith("set:"):
+            slot = slot[4:]
+            if prev is None:
+                self.build.weapon_sets.pop(slot, None)
+            else:
+                self.build.weapon_sets[slot] = prev
+        elif prev is None:
             self.build.slots.pop(slot, None)
         else:
             self.build.slots[slot] = prev
@@ -4189,7 +4280,7 @@ class App:
         """The slot holding this exact item, or None. Same name and base isn't enough on its own (a second
         copy of a unique rolls differently), so the item's lines must match too, unless the saved copy is from an
         old version that didn't keep the full text."""
-        for s_, it in self.build.slots.items():
+        for s_, it in list(self.build.slots.items()) + list(self.build.weapon_sets.items()):
             if (it.base == item.base and it.name == item.name and it.item_class == item.item_class
                     and (not it.raw or it.mod_lines == item.mod_lines)):
                 return s_
@@ -4472,17 +4563,17 @@ class App:
                 rows.append((OK, f"{b.name}   (from the game's log)"))
             else:
                 rows.append((BAD, f"Level about {b.level}, estimated from gear: use Find game log… or Set my level…"))
-            missing = [s_ for s_ in guide.GEAR_SLOTS if s_ not in b.slots]
+            missing = self._missing_slots()
+            total = len(guide.GEAR_SLOTS) - 1
             stale = [s_ for s_, it in b.slots.items() if not it.raw and not s_.startswith(("Flask", "Charm"))]
-            n = self._gear_count()
             if missing:
-                rows.append((BAD, f"Gear: {n} of 10 saved. Ctrl+C your {', '.join(missing)} to add "
-                                  f"{'it' if len(missing) == 1 else 'them'}."))
+                rows.append((BAD, f"Gear: {total - len(missing)} of {total} saved. Ctrl+Alt+C your "
+                                  f"{', '.join(missing)} to add {'it' if len(missing) == 1 else 'them'}."))
             elif stale:
-                rows.append((BAD, f"Gear: 10 of 10. Ctrl+C your {', '.join(stale[:3])}"
+                rows.append((BAD, f"Gear: {total} of {total}. Ctrl+C your {', '.join(stale[:3])}"
                                   f"{'…' if len(stale) > 3 else ''} once to refresh."))
             else:
-                rows.append((OK, "Gear: 10 of 10 saved"))
+                rows.append((OK, f"Gear: all {total} saved"))
             res, entered = guide._res_status(b)
             if res:
                 k, lab, cur = min(res, key=lambda r: r[2])
@@ -4571,6 +4662,11 @@ class App:
         if not self.build or not self.slots_list.curselection():
             return
         line = self.slots_list.get(self.slots_list.curselection()[0])[3:]
+        for s in eng.WEAPON_SET_SLOTS:
+            if line.startswith(s) and s in self.build.weapon_sets:
+                self.undo_stack.append(("set:" + s, self.build.weapon_sets.pop(s)))
+                self._recalc_and_save()
+                return
         for s in list(self.build.slots):
             if line.startswith(s.ljust(12)):
                 self.undo_stack.append((s, self.build.slots[s]))
@@ -5912,6 +6008,9 @@ HOWTO = [
    plain Ctrl+C fills an empty slot; after that, Ctrl+Alt+C saves gear. My gear
    → Gear checklist shows what's still missing (Start setup turns it on again).
    Or: My gear → Import from Path of Building, for every slot at once.
+   Weapon sets II and III: switch to the set in game and Ctrl+Alt+C its weapon.
+   It's kept as Weapon set II/III (your main weapon stays); new weapons of
+   that type are compared with it. Wrong set? Click the right one on the card, or My gear → Move weapon to set….
 3. Home → Make my loot filter, then in the game: Options → Game → Item Filter
    → ExileAdvisor → Save.
 4. Played on another platform (like PS5)? Home → Set my level… once.

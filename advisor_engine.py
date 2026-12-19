@@ -526,12 +526,14 @@ class Build:
     weights: dict = field(default_factory=dict)
     profile: dict = field(default_factory=dict)      # class / style / element / defence the player picked
     gems: dict = field(default_factory=dict)         # {"skills": [names], "main_skill": name}: advisor_gems
+    weapon_sets: dict = field(default_factory=dict)  # "Weapon set II"/"Weapon set III" -> Item (swap sets)
 
     def to_json(self) -> dict:
         return {"name": self.name, "level": self.level, "char_class": self.char_class,
                 "player_stats": self.player_stats, "weights": self.weights, "profile": self.profile,
                 "gems": self.gems,
-                "slots": {k: v.__dict__ for k, v in self.slots.items()}}
+                "slots": {k: v.__dict__ for k, v in self.slots.items()},
+                "weapon_sets": {k: v.__dict__ for k, v in self.weapon_sets.items()}}
 
     @classmethod
     def from_json(cls, d: dict) -> "Build":
@@ -546,6 +548,13 @@ class Build:
                 if fresh:
                     it = fresh
             b.slots[k] = it
+        for k, v in d.get("weapon_sets", {}).items():
+            it = Item(**{f: val for f, val in v.items() if f in fields})
+            if it.raw:
+                fresh = parse_game_item(it.raw)
+                if fresh:
+                    it = fresh
+            b.weapon_sets[k] = it
         return b
 
 
@@ -713,6 +722,11 @@ def evaluate(it: Item, build: Build | None) -> Verdict:
     new_sc = score_item(it, build.weights)
     # compare against the weakest item among the candidate slots (e.g. worse ring)
     candidates = [(s, build.slots.get(s)) for s in slots]
+    w1_ = build.slots.get("Weapon 1")
+    if it.item_class in WEAPON_CLASSES and w1_ and w1_.item_class != it.item_class:
+        alt = [(s, e) for s, e in build.weapon_sets.items() if e.item_class == it.item_class]
+        if alt:
+            candidates = alt                 # a spear is compared with your spear set, not your sword
     worst_slot, worst_item, worst_sc = None, None, None
     for s, e in candidates:
         sc = score_item(e, build.weights) if e else 0.0
@@ -721,7 +735,8 @@ def evaluate(it: Item, build: Build | None) -> Verdict:
 
     warnings = []
     my_w = build.slots.get("Weapon 1")
-    if it.item_class in WEAPON_CLASSES and my_w and my_w.item_class and my_w.item_class != it.item_class:
+    if (it.item_class in WEAPON_CLASSES and my_w and my_w.item_class and my_w.item_class != it.item_class
+            and not any(e.item_class == it.item_class for e in build.weapon_sets.values())):
         warnings.append(f"Not your weapon type (you use {my_w.item_class})")
     # level/attribute requirements
     lvl_known = (build.profile or {}).get("level_source") in ("log", "entered")
@@ -864,6 +879,77 @@ def weakest_slot(build: Build, it: Item) -> str | None:
         if best_sc is None or sc < best_sc:
             best, best_sc = s, sc
     return best
+
+
+WEAPON_SET_SLOTS = ["Weapon set II", "Weapon set III"]
+
+
+def same_item(a, b) -> bool:
+    return bool(a and b and a.name == b.name and a.base == b.base and a.mod_lines == b.mod_lines)
+
+
+def is_set_weapon(build: Build, it: Item) -> bool:
+    """A weapon you say you're wearing that isn't your main weapon (or its off hand): one of your other weapon
+    sets. Your main weapon is never replaced by a guess; you can make any set weapon your main one."""
+    if it.item_class not in WEAPON_CLASSES or build is None:
+        return False
+    w1, w2 = build.slots.get("Weapon 1"), build.slots.get("Weapon 2")
+    if w1 is None or same_item(w1, it) or same_item(w2, it):
+        return False
+    if (it.item_class in ONE_HANDED_WEAPONS and w1.item_class in ONE_HANDED_WEAPONS and w2 is None):
+        return False                                  # dual wielding: the off hand comes first
+    return True
+
+
+def capture_weapon_set(build: Build, it: Item) -> tuple:
+    """Save a weapon from another weapon set: the same weapon refreshes its set, otherwise the first free set,
+    otherwise the set holding the same kind of weapon (else set III). Returns (slot, what it replaced)."""
+    sets = build.weapon_sets
+    slot = next((s for s in WEAPON_SET_SLOTS if same_item(sets.get(s), it)), None)
+    if slot is None:
+        slot = next((s for s in WEAPON_SET_SLOTS if s not in sets), None)
+    if slot is None:
+        slot = next((s for s in WEAPON_SET_SLOTS if sets[s].item_class == it.item_class), WEAPON_SET_SLOTS[-1])
+    prev = sets.get(slot)
+    sets[slot] = it
+    return slot, prev
+
+
+WEAPON_PLACES = ["Weapon 1"] + WEAPON_SET_SLOTS      # set I (main), II, III
+
+
+def swap_weapon_places(build: Build, a: str, b: str) -> bool:
+    """Swap the weapons in two places (Weapon 1 = set I, or a weapon set); either can be empty."""
+    if a == b or a not in WEAPON_PLACES or b not in WEAPON_PLACES:
+        return False
+    def get(p):
+        return build.slots.get(p) if p == "Weapon 1" else build.weapon_sets.get(p)
+    def put(p, it):
+        box = build.slots if p == "Weapon 1" else build.weapon_sets
+        if it is None:
+            box.pop(p, None)
+        else:
+            box[p] = it
+    ia, ib = get(a), get(b)
+    if ia is None and ib is None:
+        return False
+    put(a, ib)
+    put(b, ia)
+    return True
+
+
+def make_main_weapon(build: Build, set_slot: str) -> bool:
+    """Swap a weapon set's weapon with your main weapon (set I)."""
+    it = build.weapon_sets.get(set_slot)
+    if it is None:
+        return False
+    old = build.slots.get("Weapon 1")
+    build.slots["Weapon 1"] = it
+    if old is not None:
+        build.weapon_sets[set_slot] = old
+    else:
+        del build.weapon_sets[set_slot]
+    return True
 
 
 def capture_slot(build: Build, it: Item) -> str | None:

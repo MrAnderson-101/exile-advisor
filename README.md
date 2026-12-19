@@ -47,6 +47,7 @@ Needs: Windows 10 or 11, and PoE2 running on that PC (Steam or standalone). Cons
 | **Ctrl+C** on any item | Verdict (UPGRADE / SIDEGRADE / DOWNGRADE), a plain-English summary, an action badge (WEAR / KEEP / SALVAGE / DISENCHANT / SELL / IDENTIFY), and its potential with runes |
 | Put something on, then **Ctrl+Alt+C** it | Saved as what you're wearing. Undo with Ctrl+Shift+Z or the *My gear* tab |
 | Two one-handed weapons? **Ctrl+Alt+C** your main hand, then your off hand | They're saved as Weapon 1 and Weapon 2 |
+| Swap between weapon sets? Switch to set II or III in game and **Ctrl+Alt+C** its weapon | Saved as Weapon set II / III; your main weapon stays. Wrong set? One click on the card, or *My gear → Move weapon to set…* |
 | **Drag any window** | Panels, the item popup and the quick menu: grab anywhere and move. Panels remember where you put them |
 | **Ctrl+Shift+Space** | Full breakdown: why, resistances after the swap, best finds in this area, recent checks |
 | **Ctrl+Shift+E → What do I do now?** | Your few most important next steps, best first: resistance gaps (the next boss's elements first), unspent passive points, unused Spirit, an old weapon, ring bases working against you, empty charm slots |

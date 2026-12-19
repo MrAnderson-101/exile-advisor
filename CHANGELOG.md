@@ -24,6 +24,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   Master-at-Arms, Knight, Assassin, Infiltrator, Martial Artist and Spirit Walker now match their class.
 
 ### Added
+- **Weapon sets II and III:** Ctrl+Alt+C on a weapon that isn't your main one saves it as **Weapon set II**
+  (then III) instead of replacing Weapon 1. New weapons of that type are compared with that set's weapon (a spear
+  with your spear set, not your sword), and aren't called "not your weapon type". The game doesn't say which set a
+  weapon is in, so the card after saving has **Set I · Set II · Set III** buttons: one click puts it in the right
+  set (set I makes it your main weapon). *My gear → Move weapon to set…* does the same later, and Undo works.
 - **Gear checklist** (My gear tab): "Saved 6 of 9. Still need: Gloves, Belt, Ring 2", with a **Start setup /
   Done** button. Setup (a plain Ctrl+C fills empty slots) now lasts 10 minutes, plus 5 more after each save,
   and ends by itself once everything's saved.

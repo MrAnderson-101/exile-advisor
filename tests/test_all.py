@@ -944,5 +944,37 @@ check("'when on Full Life' bonuses are read (no 'can't score' warning) and count
       and 0 < e.stat_weight("move_speed_full", {}) < e.stat_weight("move_speed", {}))
 check("movement speed counts on any slot, not just boots", e.stat_weight("move_speed", {}) > 0)
 
+# --- three weapon sets: weapons you swap to are kept as sets II and III, the main weapon stays
+def _wpn(cls, name, base, phys):
+    return e.parse_game_item(f"Item Class: {cls}\nRarity: Rare\n{name}\n{base}\n--------\nPhysical Damage: {phys}\n"
+                             "Attacks per Second: 1.30\n--------\nItem Level: 30\n--------\n+20 to Accuracy Rating\n")
+_ws3 = e.Build()
+_main = _wpn("Two Hand Swords", "Damnation Razor", "Rippled Longsword", "40-80")
+_ws3.slots["Weapon 1"] = _main
+_sp = _wpn("Spears", "Storm Point", "Hunting Spear", "20-40")
+_fl = _wpn("Flails", "Dread Chain", "Chain Flail", "15-30")
+check("a second weapon you wear goes to Weapon set II, a third to set III, main weapon untouched",
+      e.is_set_weapon(_ws3, _sp) and e.capture_weapon_set(_ws3, _sp)[0] == "Weapon set II"
+      and e.capture_weapon_set(_ws3, _fl)[0] == "Weapon set III" and _ws3.slots["Weapon 1"] is _main)
+check("the same set weapon again refreshes its set; your main weapon isn't a set weapon",
+      e.capture_weapon_set(_ws3, _sp)[0] == "Weapon set II" and not e.is_set_weapon(_ws3, _main))
+_v3 = e.evaluate(_wpn("Spears", "New Point", "Hunting Spear", "30-60"), _ws3)
+check("a spear is compared with your spear set, not your sword, and isn't 'not your weapon type'",
+      "Weapon set II" in _v3.headline and not any(w.startswith("Not your weapon") for w in _v3.warnings),
+      (_v3.headline, _v3.warnings))
+check("make main weapon swaps a set weapon with set I",
+      e.make_main_weapon(_ws3, "Weapon set III") and _ws3.slots["Weapon 1"].name == "Dread Chain"
+      and _ws3.weapon_sets["Weapon set III"].name == "Damnation Razor")
+_rt = e.Build.from_json(json.loads(json.dumps(_ws3.to_json())))
+check("weapon sets are saved and loaded", sorted(_rt.weapon_sets) == ["Weapon set II", "Weapon set III"]
+      and _rt.weapon_sets["Weapon set II"].name == "Storm Point")
+
+_ws4 = e.Build(); _ws4.slots["Weapon 1"] = _sp            # a swap weapon saved first, as if it were the main one
+check("moving weapons between sets: set I to an empty set III leaves set I empty, then back again",
+      e.swap_weapon_places(_ws4, "Weapon 1", "Weapon set III") and "Weapon 1" not in _ws4.slots
+      and _ws4.weapon_sets["Weapon set III"].name == "Storm Point"
+      and e.swap_weapon_places(_ws4, "Weapon set III", "Weapon 1") and _ws4.slots["Weapon 1"].name == "Storm Point"
+      and not e.swap_weapon_places(_ws4, "Weapon set II", "Weapon set III"))
+
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)
