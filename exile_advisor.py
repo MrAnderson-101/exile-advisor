@@ -92,7 +92,7 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.17.2-beta"
+VERSION = "1.17.3-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'

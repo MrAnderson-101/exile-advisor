@@ -4,7 +4,7 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [1.17.2-beta] - 2026-12-18
+## [1.17.3-beta] - 2026-12-19
 
 ### Fixed
 - **Flask and charm comparisons:** a flask with mods shows its changed numbers as
