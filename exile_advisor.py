@@ -37,6 +37,9 @@ import advisor_gems as gems
 import advisor_craft as craft  # noqa: E402
 import advisor_market as market  # noqa: E402
 import advisor_cosmetics as cos  # noqa: E402
+import advisor_owned as owned_mod  # noqa: E402
+import advisor_plan as plan_mod  # noqa: E402
+import advisor_lookup as lookup  # noqa: E402
 
 try:
     import keyboard  # passive global hotkey listener (never sends keys)
@@ -92,7 +95,7 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.17.3-beta"
+VERSION = "1.18.0-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
@@ -615,13 +618,34 @@ class Overlay:
         except tk.TclError:
             pass
         flag = getattr(v, "craft_flag", None)
+        if not flag and (item.rarity or "").lower() == "unique" and item.identified \
+                and self.settings.get("craft_alerts", True) and not self.settings.get("ssf", False):
+            flag = ("unique", "Unique: price check this before you sell it")
+        self.pulse_job = None
         if flag:
-            # a glowing gold banner: this item is worth crafting or selling (details on the crafting card)
-            icon = "💰" if flag[0] == "sell" else "⚒"
-            ban = tk.Frame(b, bg=GOLD, padx=2, pady=2)
+            # a glowing, pulsing banner you can't miss: gold = sell, teal = craft, orange = unique
+            icon = {"sell": "💰", "unique": "💎"}.get(flag[0], "⚒")
+            bright, dark = VALUE_GLOW.get(flag[0], VALUE_GLOW["sell"])
+            ban = tk.Frame(b, bg=bright, padx=3, pady=3)
             ban.pack(fill="x", padx=10, pady=(8, 0))
-            tk.Label(ban, text=f"{icon}  {flag[1]}", fg="#ffe9a8", bg="#4a3410", font=(F, 11, "bold"),
-                     wraplength=px(360), justify="center", padx=8, pady=4).pack(fill="x")
+            lab = tk.Label(ban, text=f"{icon}  {flag[1]}", fg=bright, bg=dark, font=(F, 12, "bold"),
+                           wraplength=px(360), justify="center", padx=8, pady=5)
+            lab.pack(fill="x")
+
+            def pulse(on=True, n=0):
+                if self.win is None or n > 40:
+                    return
+                try:
+                    ban.configure(bg=bright if on else dark)
+                    lab.configure(fg="#fff6d8" if on else bright)
+                except tk.TclError:
+                    return
+                self.pulse_job = self.root.after(450, lambda: pulse(not on, n + 1))
+            self.root.after(10, pulse)
+            chime(self.settings)
+        if flag and flag[0] in ("sell", "unique") and v.tag in ("DISENCHANT", "SALVAGE", "SELL", "DUMP"):
+            # never "vendor it" under a "worth a price check" banner
+            v.tag, v.tag_reason = "KEEP", "price check it on the trade site before you sell or vendor it"
         tk.Label(b, text=v.headline, fg=COLORS.get(v.label, TEXT), bg=BG, justify="center",
                  wraplength=px(380), font=(F, 15, "bold")).pack(padx=12, pady=(8, 0))
         if v.summary:
@@ -649,8 +673,8 @@ class Overlay:
                 tk.Label(b, text="⚠ " + wa, fg=WARN, bg=BG, font=(F, 9, "bold"),
                          wraplength=px(380), justify="left").pack(padx=16, anchor="w")
         tk.Label(b, text="click to close", fg=FAINT, bg=BG, font=(F, 8)).pack(pady=(6, 2))
-        W, H = ow.finalize(item.display[:46], title_color=GOLD if flag else rarity_color(item), min_w=px(340),
-                           center=True)
+        W, H = ow.finalize(item.display[:46], title_color=VALUE_GLOW[flag[0]][0] if flag and flag[0] in VALUE_GLOW
+                           else rarity_color(item), min_w=px(340), center=True)
         # drag it anywhere to move it; a plain click closes it
         ow.enable_drag(lambda x, y: None, on_click=self.hide)
         w.update_idletasks()
@@ -670,6 +694,9 @@ class Overlay:
         if self.hide_job:
             self.root.after_cancel(self.hide_job)
             self.hide_job = None
+        if getattr(self, "pulse_job", None):
+            self.root.after_cancel(self.pulse_job)
+            self.pulse_job = None
         if self.win is not None:
             self.win.destroy()
             self.win = None
@@ -817,17 +844,26 @@ def gem_plan_lines(name, build):
 def gem_cut_lines(level, kind, build):
     """Card lines for 'what should I cut this Uncut Gem into?'"""
     o = gems.cut_options(level, kind, build)
-    out = [(o["verdict"], UP if o["now"] and "Best" in o["verdict"] else WARN, True)]
+    good = o["now"] and ("Best" in o["verdict"] or o.get("general"))
+    out = [(o["verdict"], UP if good else WARN, True)]
     if kind != "support" and not gems.profile(build)["skills"]:
         out.append(("Tip: Ctrl+C the skill gems you already use so I can match them.", DIM))
+    # a reason every option shares ("you have no buff yet") is said once, not under each one
+    rows = [r for r in o["now"] if isinstance(r.get("why"), list)]
+    common = set(rows[0]["why"]) if len(rows) > 1 else set()
+    for r in rows[1:]:
+        common &= set(r["why"])
+    if common:
+        out.append(("All of these: " + "; ".join(sorted(common)) + ".", DIM))
     out.append("---")
     for i, r in enumerate(o["now"], 1):
         label = r["name"] + (f"  ·  for {r['for']}" if r.get("for") else "")
         if r.get("spirit"):
             label += f"  ·  {r['spirit']} Spirit"
         out.append((f"{i}. {label}", TEXT, i == 1, r["name"]))
-        if r.get("why"):
-            out.append(("     " + "; ".join(r["why"]) if isinstance(r["why"], list) else "     " + r["why"], DIM))
+        why = [w for w in r["why"] if w not in common] if isinstance(r.get("why"), list) else r.get("why")
+        if why:
+            out.append(("     " + "; ".join(why) if isinstance(why, list) else "     " + why, DIM))
         sn = gems.spirit_note(gems.find(r["name"])[1] or {}, build) if r.get("spirit") else None
         if sn and sn[1] == "warn":
             out.append(("     " + sn[0], WARN))
@@ -835,7 +871,8 @@ def gem_cut_lines(level, kind, build):
         out.append("---")
         out.append(("Worth waiting for (higher-level gems)", GOLD, True))
         for r in o["later"]:
-            out.append((f"{r['name']}  ·  level {r['tier']}  ·  " + "; ".join(r["why"]), DIM))
+            why = [w for w in r["why"] if w not in common]
+            out.append((f"{r['name']}  ·  level {r['tier']}" + ("  ·  " + "; ".join(why) if why else ""), DIM))
     if o["owned"]:
         out.append((f"Already yours: {', '.join(o['owned'][:6])}", DIM))
     out.append(("Copying a gem never cuts it. Cut it in the Gemcutting window when you're sure.", DIM))
@@ -915,7 +952,7 @@ class Card:
         w.geometry(f"+{x}+{y}")
         no_focus_steal(w)
         self.win = w
-        self.job = self.root.after(int(secs * 1000), self.hide)
+        self.job = self.root.after(int(secs * 1000), self.hide) if secs else None
 
     def hide(self):
         if self.job:
@@ -924,6 +961,91 @@ class Card:
         if self.win is not None:
             self.win.destroy()
             self.win = None
+
+
+class Notice:
+    """A slim one-line note at the top of the screen that fades on its own. Used instead of a card while
+    you're in a combat area, so nothing that needs a click ever sits over a fight. Click it to open."""
+
+    def __init__(self, root):
+        self.root = root
+        self.win = None
+        self.job = None
+
+    def show(self, text, on_click=None, secs=6):
+        self.hide()
+        w = tk.Toplevel(self.root)
+        w.overrideredirect(True)
+        w.attributes("-topmost", True)
+        lab = tk.Label(w, text="◆ " + text + ("   (click to open)" if on_click else ""), fg=GOLD, bg=BG,
+                       font=(F, 10, "bold"), padx=14, pady=5, highlightthickness=1, highlightbackground=BRONZE,
+                       cursor="hand2" if on_click else "")
+        lab.pack()
+        w.update_idletasks()
+        sw = w.winfo_screenwidth()
+        w.geometry(f"+{(sw - w.winfo_width()) // 2}+{px(6)}")
+        no_focus_steal(w)
+        self.win = w
+
+        def clicked(_e=None):
+            self.hide()
+            if on_click:
+                on_click()
+        lab.bind("<Button-1>", clicked)
+        steps = 12
+
+        def fade(i=0):
+            if self.win is not w:
+                return
+            if i >= steps:
+                self.hide()
+                return
+            try:
+                if i > steps // 2:
+                    w.attributes("-alpha", max(0.1, 1 - (i - steps // 2) / (steps // 2)))
+            except tk.TclError:
+                pass
+            self.job = self.root.after(int(secs * 1000 / steps), lambda: fade(i + 1))
+        fade()
+
+    def hide(self):
+        if self.job:
+            self.root.after_cancel(self.job)
+            self.job = None
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except tk.TclError:
+                pass
+            self.win = None
+
+
+# Colour names used by the plain-data modules (advisor_lookup, advisor_market) -> the theme's colours
+def colour_lines(lines):
+    names = {"gold": GOLD, "text": TEXT, "dim": DIM, "up": UP, "warn": WARN, "blue": MOD_BLUE}
+    out = []
+    for ln in lines:
+        if ln == "---" or (isinstance(ln, (tuple, list)) and ln and ln[0] == "---"):
+            out.append("---")
+            continue
+        text, fg, *rest = ln
+        out.append((text, names.get(fg, fg), *rest))
+    return out
+
+
+VALUE_GLOW = {"sell": ("#ffd24a", "#6a4a0c"), "craft": ("#3fd8c8", "#0c4a46"), "base": ("#3fd8c8", "#0c4a46"),
+              "unique": ("#ff9a3c", "#5a2c08")}
+
+
+def chime(settings):
+    """A short Windows sound for a valuable find, if turned on in Settings."""
+    if not settings.get("value_chime", False) or sys.platform != "win32":
+        return
+    try:
+        import winsound
+        winsound.MessageBeep(0x40)       # MB_ICONASTERISK: the gentle one
+    except Exception:
+        pass
 
 
 def no_focus_steal(win, click_through=False):
@@ -1241,7 +1363,7 @@ def apply_main_theme(root):
     root.option_add("*TCombobox*Listbox.selectBackground", BRONZE)
     st.configure("Horizontal.TScale", background=BG3, troughcolor=FIELD, bordercolor=BRONZE_DIM)
     st.configure("TNotebook", background=BG, bordercolor=BRONZE_DIM, tabmargins=(4, 4, 4, 0))
-    st.configure("TNotebook.Tab", background=BG3, foreground=DIM, padding=(16, 6), font=(F, 10, "bold"),
+    st.configure("TNotebook.Tab", background=BG3, foreground=DIM, padding=(11, 6), font=(F, 10, "bold"),
                  bordercolor=BRONZE_DIM)
     st.map("TNotebook.Tab", background=[("selected", BG2)], foreground=[("selected", GOLD)])
     st.configure("TSeparator", background=BRONZE_DIM)
@@ -1307,6 +1429,8 @@ class QuickMenu:
     the menu doesn't take focus, so the game keeps your keyboard."""
 
     ITEMS = [("coach", "What do I do now?", "your next steps, best first"),
+             ("plan", "Build Plan", "the next steps from your guide"),
+             ("lookup", "Look it up", "this area, quest items, how things work"),
              ("gems", "My skill's supports", "best supports for your main skill"),
              ("craftguide", "Crafting & selling", "spot it, craft it, price it, gamble"),
              ("prices", "Currency prices", "GGG's Currency Exchange, last hour"),
@@ -1354,6 +1478,8 @@ class QuickMenu:
         except tk.TclError:
             pass
         items = list(self.ITEMS)
+        if GAME != "poe2":
+            items = [it for it in items if it[0] not in ("plan", "lookup")]
         if mode == "cosmetics":
             items = [("cos:owned", "My cosmetics", "your checklist: what you own and want"),
                      ("cos:shop", "Browse the shop", "opens pathofexile.com/shop in your browser"),
@@ -1373,9 +1499,10 @@ class QuickMenu:
                               (text[:60] + "…") if len(text) > 60 else (text or sub)))
             items.append(("back", "‹ Back", ""))
         elif a.settings.get("move_mode"):
-            items[3] = ("move", "✔ Done moving", "save overlay positions")
+            mi = next(i for i, it in enumerate(items) if it[0] == "move")
+            items[mi] = ("move", "✔ Done moving", "save overlay positions")
         elif not a.settings.get("panel_clickthrough", False):
-            items.pop(3)          # panels can be dragged any time: no move mode needed
+            items = [it for it in items if it[0] != "move"]   # panels can be dragged any time: no move mode needed
         if mode == "main" and a._update_ready():
             items.insert(0, ("update", "⬆ Update to " + a._update_ready()["tag"].lstrip("vV"),
                              "downloads from GitHub, checks it, restarts"))
@@ -1452,6 +1579,12 @@ class QuickMenu:
             return
         if act == "back":
             self.show()
+            return
+        if act == "plan":
+            a.show_plan_card()
+            return
+        if act == "lookup":
+            a.show_lookup()
             return
         if act.startswith("search:"):
             a.settings["search_preset"] = act.split(":", 1)[1]
@@ -2127,6 +2260,10 @@ class App:
         self.dashboard.save_cb = self.goals.save_cb = self._save_settings
         self.quickmenu = QuickMenu(self)
         self.card = Card(root, self.settings, self._save_settings)
+        self.notice = Notice(root)
+        self.sweep = owned_mod.Sweep()
+        self._waiting_card = None      # an explainer held back while you were in a combat area
+        self._area_noted = set()       # areas whose notes card was shown this session
         self.prices, self.prices_busy, self.prices_next_try = None, False, 0.0
         self.castles, self.castles_busy, self.castles_next_try = None, False, 0.0
         self.flags = self._load_flags() if GAME == "poe2" else []
@@ -2298,6 +2435,23 @@ class App:
         self.session.on_area(area)
         self.goals.zone_text = self._zone_text()
         self.goals.refresh(self.build)
+        if self.sweep.on and not auto.is_safe_area(area):
+            self._flash("Stash sweep paused while you're out of town")
+        if not quiet and auto.is_safe_area(area) and self._waiting_card:
+            held, self._waiting_card = self._waiting_card, None
+            self.root.after(1500, lambda: self.card.show(*held[:3], secs=None, link=held[3]))
+        if not quiet and GAME == "poe2" and self.settings.get("look_it_up", True):
+            mk = lookup.mechanic_for_area(area)
+            if mk and area not in self._area_noted:
+                self._area_noted.add(area)
+                self.show_mechanic(mk)
+            elif lookup.bonuses_left(area, self._bonuses_done()) and area not in self._area_noted:
+                self._area_noted.add(area)
+                n = lookup.bonuses_left(area, self._bonuses_done())
+                self.explain(area, colour_lines(lookup.area_lines(area, self._bonuses_done())), sub="worth doing here",
+                             link=("Where each one is (opens your browser)", lookup.SRC_PERMANENT[1]),
+                             note=f"{area}: {n} permanent bonus{'es' if n > 1 else ''} here")
+                self._refresh_plan_view()
         if quiet or not self.settings.get("boss_cards", True):
             return
         cards = bosses.for_area(self.boss_cards, area)
@@ -2305,6 +2459,41 @@ class App:
         if cards and time.time() - last > 15 * 60:
             self._boss_shown[area] = time.time()
             self.show_boss_card(cards[0])
+
+    def _bonuses_done(self):
+        """Permanent bonuses you've ticked on Look it up, kept per character."""
+        if not self.build:
+            return []
+        return plan_mod.ensure(self.build).setdefault("bonuses", [])
+
+    def _toggle_bonus(self, key):
+        self._ensure_build()
+        done = self._bonuses_done()
+        if key in done:
+            done.remove(key)
+        else:
+            done.append(key)
+        eng.save_build(self.build, BUILD_PATH)
+
+    def in_combat(self):
+        """Out in a combat area (by the game log). Unknown or no log = treated as town."""
+        return not auto.is_safe_area(self.area)
+
+    def explain(self, title, lines, sub="", link=None, note=None):
+        """An explainer card that stays until clicked, but only in town or your hideout. In a combat area you
+        get a slim fading notice instead; the card opens when you click it or when you're next in town."""
+        if self.in_combat():
+            self._waiting_card = (title, lines, sub, link)
+            self.notice.show(note or title, on_click=lambda: self.card.show(title, lines, sub=sub, secs=None,
+                                                                             link=link))
+            return
+        self.card.show(title, lines, sub=sub, secs=None, link=link)
+
+    def show_mechanic(self, key):
+        m = lookup.MECHANICS[key]
+        src = m["sources"][0] if m.get("sources") else None
+        self.explain(m["title"], colour_lines(lookup.mechanic_lines(key)), sub="how this works",
+                     link=(f"Read more: {src[0]}", src[1]) if src else None, note=f"{m['title']}: how it works")
 
     def _zone_text(self):
         if not self.area:
@@ -2751,6 +2940,9 @@ class App:
 
         self._build_skills_tab(nb)
         if GAME == "poe2":
+            self._build_plan_tab(nb)
+            self._build_owned_tab(self.plan_nb)
+            self._build_lookup_tab(nb)
             self._build_trade_tab(nb)
             self._build_castle_tab(nb)
         self._build_cosmetics_tab(nb)
@@ -2815,6 +3007,19 @@ class App:
         le.pack(side="left", padx=4)
         le.bind("<FocusOut>", lambda e: (self.settings.__setitem__("trade_league", self.league_var.get().strip()),
                                          self._save_settings()))
+        vf = ttk.Frame(stf, padding=6); vf.pack(fill="x")
+        ttk.Label(vf, text="Value alerts:").pack(side="left")
+        self.strict_var = tk.StringVar(value=self.settings.get("value_strictness", "Normal"))
+        scb = ttk.Combobox(vf, textvariable=self.strict_var, values=list(craft.STRICTNESS), state="readonly", width=9)
+        scb.pack(side="left", padx=4)
+        scb.bind("<<ComboboxSelected>>", lambda e: (self.settings.__setitem__("value_strictness", self.strict_var.get()),
+                                                     self._save_settings()))
+        ttk.Label(vf, text="(Generous shows more items worth a price check, Strict only the best)",
+                  foreground=DIM).pack(side="left", padx=(0, 12))
+        self.chime_var = tk.BooleanVar(value=self.settings.get("value_chime", False))
+        ttk.Checkbutton(vf, text="Chime on a valuable find", variable=self.chime_var,
+                        command=lambda: (self.settings.__setitem__("value_chime", self.chime_var.get()),
+                                         self._save_settings())).pack(side="left")
         gf = ttk.Frame(stf, padding=6); gf.pack(fill="x")
         self.feeds_var = tk.BooleanVar(value=self.settings.get("ggg_feeds", True))
         ttk.Checkbutton(gf, text="Prices and castle war from GGG's public feeds (PoE2)", variable=self.feeds_var,
@@ -3996,6 +4201,8 @@ class App:
         self._refresh_home()
         if getattr(self, "check_text", None) is not None:
             self._refresh_checklist(again=False)
+        self._refresh_plan_view()        # a new level, character or gear can change the plan
+        self._refresh_owned_grid()
 
     # ---- own gear capture
     def _ensure_build(self):
@@ -4249,6 +4456,7 @@ class App:
             return
         if self.build:
             nb_.gems = self.build.gems or nb_.gems       # keep the skills you've already told us about
+            nb_.plan, nb_.owned = self.build.plan, self.build.owned   # and your guides and counts
         self.build = nb_
         eng.save_build(self.build, BUILD_PATH)
         self.undo_stack = []
@@ -4784,7 +4992,34 @@ class App:
         except tk.TclError:
             return ""
 
+    def _quest_name(self, text):
+        """The name on a copied quest item, or ''."""
+        head = text.split("--------")[0]
+        if not re.search(r"Item Class:\s*Quest Items", head):
+            return ""
+        names = [ln.strip() for ln in head.splitlines() if ln.strip() and ":" not in ln]
+        return names[-1] if names else ""
+
     def _handle(self, text, force=False):
+        if GAME == "poe2" and self.sweep.on and self.build is not None:
+            got = self.sweep.take(owned_mod.ensure(self.build), text, in_combat=self.in_combat())
+            if got:
+                eng.save_build(self.build, BUILD_PATH)
+                self._refresh_owned_grid()
+                self._flash(f"Sweep: {self.sweep.count} counted · last: {got}", secs=4)
+                return
+            if got is None and self.in_combat():
+                self._flash("Stash sweep is paused out of town: copies aren't counted", secs=4)
+        q = self._quest_name(text) if GAME == "poe2" else ""
+        if q:
+            hit = lookup.quest_item(q)
+            if hit:
+                self.card.show(hit[0], colour_lines(lookup.quest_lines(*hit)), sub="quest item", secs=None,
+                               link=("More on the wiki (opens your browser)", lookup.wiki_search(hit[0])))
+            else:
+                self.card.show(q, [("I don't have a note for this quest item yet.", TEXT)], sub="quest item",
+                               secs=12, link=("Search the wiki (opens your browser)", lookup.wiki_search(q)))
+            return
         g_ = gems.parse_gem_text(text) if GAME == "poe2" else None
         if g_:
             self._handle_gem(g_)
@@ -4865,7 +5100,8 @@ class App:
             return None
         try:
             cr = craft.assess(item, ssf=self.settings.get("ssf", False),
-                              league=self._trade_league())
+                              league=self._trade_league(),
+                              strictness=self.settings.get("value_strictness", "Normal"))
         except Exception:
             import traceback
             log_error("craft check", traceback.format_exc())
@@ -5000,6 +5236,10 @@ class App:
         each, traded = p
         n = market.stack_size(item.raw)
         lines = []
+        div = r.get("div") or 0
+        if div and each * n >= div * float(self.settings.get("value_alert_div", 0.5)):
+            lines.append(("💰 Valuable: keep it or sell it, don't vendor it", "#ffd24a", True))
+            chime(self.settings)
         if n > 1:
             lines.append((f"Your stack of {n}: {market.value_text(each * n, r.get('div'))}", GOLD, True))
         lines.append((f"Each: {market.value_text(each, r.get('div'))}", TEXT if n > 1 else GOLD, n <= 1))
@@ -5008,7 +5248,13 @@ class App:
         lines.append("---")
         lines.append((f"{traded:,} traded on the Currency Exchange, {market.hour_text(r['hour'])}.", DIM))
         lines.append(("An hour's average: real offers can be higher or lower.", DIM))
-        self.card.show(item.name or item.base, lines, sub=f"{r['league']} · GGG's Currency Exchange", secs=12)
+        got = owned_mod.read_copy(item.raw) if GAME == "poe2" else None
+        choices = None
+        if got and got[0] == "item" and self.build is not None:
+            have = owned_mod.ensure(self.build)["items"].get(got[1], 0)
+            choices = [(f"＋ Add {got[2]} to What I have ({have})", lambda g=got: self._owned_add_copy(g), False)]
+        self.card.show(item.name or item.base, lines, sub=f"{r['league']} · GGG's Currency Exchange", secs=12,
+                       choices=choices)
         return True
 
     def show_prices(self):
@@ -5265,7 +5511,8 @@ class App:
         if item is not None:
             try:
                 cr = craft.assess(item, ssf=self.settings.get("ssf", False),
-                                  league=self._trade_league())
+                                  league=self._trade_league(),
+                                  strictness=self.settings.get("value_strictness", "Normal"))
             except Exception:
                 cr = None
         return f_, cr
@@ -5746,8 +5993,11 @@ class App:
         self._ensure_build()
         if "uncut" in g_:
             kind, lvl = g_["uncut"], g_["level"]
+            have = owned_mod.gem_count(owned_mod.ensure(self.build), kind, lvl) if kind in owned_mod.GEM_ROWS else 0
             self.card.show(f"Uncut {kind.title()} Gem (level {lvl})", gem_cut_lines(lvl, kind, self.build),
-                           sub="what to cut it into", secs=40)
+                           sub="what to cut it into", secs=40,
+                           choices=[(f"＋ Add to What I have ({have})", lambda: self._owned_add_gem(kind, lvl), False)]
+                           if kind in owned_mod.GEM_ROWS else None)
             self._skills_show_cut(lvl, kind)
             return
         name = g_["gem"]
@@ -5757,6 +6007,7 @@ class App:
                 eng.save_build(self.build, BUILD_PATH)
                 sub = "added to your skills"
                 self._skills_refresh()
+                self._refresh_plan_view()
         self.card.show(name, _no_urls(gem_skill_lines(name, self.build)), sub=sub or "skill gem", secs=40,
                        link=("Guides and more: Skills & Builds tab", lambda n=name: self._open_skills(n)))
         self._skills_show(name)
@@ -5780,6 +6031,528 @@ class App:
         else:
             self.card.show(main, _no_urls(gem_skill_lines(main, self.build)), sub="your main skill", secs=40,
                            link=("Guides and more: Skills & Builds tab", lambda n=main: self._open_skills(n)))
+
+    # ---------------- Build Plan tab
+    def _plan(self):
+        self._ensure_build()
+        return plan_mod.ensure(self.build)
+
+    def _char_level(self):
+        try:
+            return int(self.build.level or 1) if self.build else 1
+        except (TypeError, ValueError):
+            return 1
+
+    def _build_plan_tab(self, nb):
+        outer = ttk.Frame(nb, padding=4)
+        nb.add(outer, text="Build Plan")
+        self.plan_tab = outer
+        inner = ttk.Notebook(outer)
+        inner.pack(fill="both", expand=True)
+        self.plan_nb = inner
+        pt = ttk.Frame(inner, padding=8)
+        inner.add(pt, text="Do this now")
+        self.plan_page = pt
+        ttk.Label(pt, text="Paste a guide's Path of Building code and I'll turn it into what to do next. Most guides "
+                           "(Maxroll, Mobalytics) have a Copy PoB / Export button: copy it, then click Paste guide. "
+                           "Up to two guides per character, for example levelling and endgame.",
+                  style="Dim.TLabel", wraplength=px(880), justify="left").pack(anchor="w", pady=(0, 6))
+        r1 = ttk.Frame(pt); r1.pack(fill="x")
+        ttk.Button(r1, text="Paste guide 1", command=lambda: self._plan_paste(0)).pack(side="left")
+        ttk.Button(r1, text="Paste guide 2", command=lambda: self._plan_paste(1)).pack(side="left", padx=4)
+        ttk.Button(r1, text="Paste my build (optional)", command=self._plan_paste_mine).pack(side="left", padx=4)
+        fg = ttk.Menubutton(r1, text="Find a guide ▾")
+        m = tk.Menu(fg, tearoff=False)
+        for label, url in plan_mod.GUIDE_SITES:
+            m.add_command(label=f"{label} (opens your browser)", command=lambda u=url: webbrowser.open(u))
+        fg["menu"] = m
+        fg.pack(side="left", padx=4)
+        ttk.Button(r1, text="How do I copy a PoB code?", command=self._plan_how).pack(side="left", padx=4)
+        ttk.Button(r1, text="Remove a guide…", command=self._plan_remove).pack(side="right")
+        r2 = ttk.Frame(pt); r2.pack(fill="x", pady=(6, 0))
+        ttk.Label(r2, text="Follow").pack(side="left")
+        self.plan_follow = tk.StringVar(value="Auto")
+        fcb = ttk.Combobox(r2, textvariable=self.plan_follow, values=["Auto", "Guide 1", "Guide 2"],
+                           state="readonly", width=8)
+        fcb.pack(side="left", padx=4)
+        fcb.bind("<<ComboboxSelected>>", lambda e: self._plan_follow_changed())
+        ttk.Label(r2, text="switch to guide 2 at level").pack(side="left", padx=(8, 0))
+        self.plan_switch = tk.IntVar(value=0)
+        sp = ttk.Spinbox(r2, from_=1, to=100, width=4, textvariable=self.plan_switch,
+                         command=self._plan_switch_changed)
+        sp.pack(side="left", padx=4)
+        sp.bind("<FocusOut>", lambda e: self._plan_switch_changed())
+        ttk.Label(r2, text="Stage").pack(side="left", padx=(12, 0))
+        self.plan_stage = tk.StringVar(value="Auto (by level)")
+        self.plan_stage_cb = ttk.Combobox(r2, textvariable=self.plan_stage, state="readonly", width=30)
+        self.plan_stage_cb.pack(side="left", padx=4)
+        self.plan_stage_cb.bind("<<ComboboxSelected>>", lambda e: self._plan_stage_changed())
+        self.plan_info = ttk.Label(pt, text="", style="Dim.TLabel")
+        self.plan_info.pack(anchor="w", pady=(6, 0))
+        self.plan_txt = tk.Text(pt, wrap="word", height=20)
+        style_text(self.plan_txt)
+        self.plan_txt.configure(padx=12, pady=10, cursor="arrow")
+        self.plan_txt.pack(fill="both", expand=True, pady=(4, 0))
+        add_scrollbar(self.plan_txt, after=True)
+        for tag, fg_, font in (("title", GOLD, (F, 13, "bold")), ("h", GOLD, (F, 11, "bold")), ("t", TEXT, (F, 10)),
+                               ("tb", TEXT, (F, 10, "bold")), ("d", DIM, (F, 9)), ("w", WARN, (F, 10, "bold")),
+                               ("u", UP, (F, 10)), ("btn", GOLD, (F, 9, "bold"))):
+            self.plan_txt.tag_configure(tag, foreground=fg_, font=font)
+        self.plan_txt.tag_configure("btn", underline=True)
+        self.plan_txt.tag_bind("btn", "<Enter>", lambda e: self.plan_txt.configure(cursor="hand2"))
+        self.plan_txt.tag_bind("btn", "<Leave>", lambda e: self.plan_txt.configure(cursor="arrow"))
+        self._refresh_plan_view()
+
+    def _plan_how(self):
+        self.card.show("Copying a Path of Building code", [
+            ("From a guide", GOLD, True),
+            ("Open the guide on Maxroll or Mobalytics and click its Copy PoB / Export to PoB button "
+             "(a pobb.in link works too). Then click Paste guide 1 here.", TEXT),
+            "---",
+            ("Your own character (optional: lets the plan compare passive trees)", GOLD, True),
+            ("1. Install Path of Building Community for PoE2 (free, from its GitHub releases page).", TEXT),
+            ("2. On pathofexile.com, make your characters public: My Account → Privacy Settings → untick "
+             "Hide Characters.", TEXT),
+            ("3. In PoB: Import/Export Build → Import from website: your account name → pick this character → "
+             "Import passive tree and jewels, and items and skills.", TEXT),
+            ("4. Import/Export Build → Generate → Copy. Then click Paste my build here.", TEXT),
+            "---",
+            ("The code is read here on your PC. I never open the guide sites myself.", DIM)],
+            sub="build codes", secs=None)
+
+    def _plan_code(self):
+        try:
+            return self.root.clipboard_get().strip()
+        except tk.TclError:
+            return ""
+
+    def _plan_paste(self, slot):
+        try:
+            g = plan_mod.guide_from_code(self._plan_code())
+        except Exception as e:
+            self._plan_how()
+            self._flash(f"Couldn't read a build: {e}", secs=10)
+            return
+        p = self._plan()
+        plan_mod.add_guide(p, g, slot)
+        eng.save_build(self.build, BUILD_PATH)
+        self._refresh_plan_view()
+        self._flash(f"Guide {min(slot, len(p['guides']) - 1) + 1}: {g['title']} ({plan_mod.summary(g)})")
+
+    def _plan_paste_mine(self):
+        try:
+            g = plan_mod.guide_from_code(self._plan_code())
+        except Exception as e:
+            self._plan_how()
+            self._flash(f"Couldn't read a build: {e}", secs=10)
+            return
+        self._plan()["mine"] = g
+        eng.save_build(self.build, BUILD_PATH)
+        self._refresh_plan_view()
+        self._flash("Your own build is saved: the plan now compares passive trees")
+
+    def _plan_remove(self):
+        p = self._plan()
+        if not p["guides"]:
+            return
+        names = [f"{i + 1}. {g['title']}" for i, g in enumerate(p["guides"])]
+        pick = simpledialog.askinteger("Exile Advisor", "Remove which guide?\n" + "\n".join(names),
+                                       minvalue=1, maxvalue=len(names), parent=self.root)
+        if pick:
+            plan_mod.remove_guide(p, pick - 1)
+            eng.save_build(self.build, BUILD_PATH)
+            self._refresh_plan_view()
+
+    def _plan_follow_changed(self):
+        p = self._plan()
+        v = self.plan_follow.get()
+        p["active"] = {"Guide 1": 0, "Guide 2": 1}.get(v, "auto")
+        p.pop("stage_pick", None)
+        eng.save_build(self.build, BUILD_PATH)
+        self._refresh_plan_view()
+
+    def _plan_switch_changed(self):
+        try:
+            v = int(self.plan_switch.get())
+        except (tk.TclError, ValueError):
+            return
+        p = self._plan()
+        if v != p.get("switch_level"):
+            p["switch_level"] = v
+            eng.save_build(self.build, BUILD_PATH)
+            self._refresh_plan_view()
+
+    def _plan_stage_changed(self):
+        p = self._plan()
+        vals = list(self.plan_stage_cb["values"])
+        i = vals.index(self.plan_stage.get()) if self.plan_stage.get() in vals else 0
+        if i == 0:
+            p.pop("stage_pick", None)
+        else:
+            p["stage_pick"] = i - 1
+        eng.save_build(self.build, BUILD_PATH)
+        self._refresh_plan_view()
+
+    def _plan_mark(self, sid, how):
+        plan_mod.mark(self._plan(), sid, how, self._char_level())
+        eng.save_build(self.build, BUILD_PATH)
+        self._refresh_plan_view()
+
+    def _plan_result(self):
+        if not self.build:
+            return None
+        p = plan_mod.ensure(self.build)
+        return plan_mod.all_steps(p, self.build, owned_mod.ensure(self.build), self._char_level())
+
+    def _refresh_plan_view(self):
+        t = getattr(self, "plan_txt", None)
+        if t is None:
+            return
+        try:
+            p = self._plan()
+            res = self._plan_result()
+        except Exception:
+            import traceback
+            log_error("build plan", traceback.format_exc())
+            return
+        gl = p["guides"]
+        self.plan_follow.set({0: "Guide 1", 1: "Guide 2"}.get(p.get("active"), "Auto"))
+        self.plan_switch.set(int(p.get("switch_level") or 0))
+        g = res["guide"]
+        stages = (g or {}).get("stages") or []
+        self.plan_stage_cb["values"] = ["Auto (by level)"] + [
+            f"{i + 1}. {s['title']}" + (f" (lvl {s['from_level']}+)" if s.get("from_level") else "")
+            for i, s in enumerate(stages)]
+        sp = p.get("stage_pick")
+        self.plan_stage.set(self.plan_stage_cb["values"][sp + 1] if sp is not None and sp + 1 < len(
+            self.plan_stage_cb["values"]) else "Auto (by level)")
+        info = "  ·  ".join(f"Guide {i + 1}: {x['title']} ({plan_mod.summary(x)})" for i, x in enumerate(gl))
+        if p.get("mine"):
+            info += "  ·  your build saved"
+        self.plan_info.configure(text=info or "No guide yet.")
+        t.configure(state="normal")
+        t.delete("1.0", "end")
+        if not g:
+            t.insert("end", "No guide yet\n", "title")
+            t.insert("end", "1. Find a build you like (Find a guide ▾ opens Maxroll or Mobalytics).\n", "t")
+            t.insert("end", "2. Click its Copy PoB / Export to PoB button.\n", "t")
+            t.insert("end", "3. Click Paste guide 1 here.\n\n", "t")
+            t.insert("end", "Meanwhile, Skills & Builds → Plan a build around it makes a starter plan from the game's "
+                            "own data.", "d")
+            t.configure(state="disabled")
+            return
+        st = res["stage"]
+        t.insert("end", f"Following: {g['title']}", "title")
+        if st:
+            t.insert("end", f"   ·   stage: {st['title']}", "d")
+        t.insert("end", f"\nYou: level {self._char_level()}" + (f", main skill {res['main']}" if res["main"] else "")
+                 + "\n\n", "d")
+        t.insert("end", "Do this now\n", "h")
+        if not res["now"]:
+            t.insert("end", "Nothing urgent. You're on track with the guide.\n", "u")
+        for i, s in enumerate(res["now"], 1):
+            t.insert("end", f"{i}. ", "tb")
+            t.insert("end", s["text"] + "\n", "w" if s["kind"] == "danger" else "tb")
+            if s.get("why"):
+                t.insert("end", "     " + s["why"] + "\n", "d")
+            for label, how in (("✔ Done", "done"), ("Not now", "notnow")):
+                tag = f"b_{how}_{i}"
+                t.tag_bind(tag, "<Button-1>", lambda e, sid=s["id"], h=how: self._plan_mark(sid, h))
+                t.insert("end", "     " if how == "done" else "   ", "d")
+                t.insert("end", label, ("btn", tag))
+            t.insert("end", "\n\n", "d")
+        if res["coming"]:
+            t.insert("end", "Coming up\n", "h")
+            for s in res["coming"]:
+                t.insert("end", "• " + s["text"] + "\n", "t")
+                if s.get("why"):
+                    t.insert("end", "     " + s["why"] + "\n", "d")
+            t.insert("end", "\n", "d")
+        if st:
+            t.insert("end", "The guide at this stage\n", "h")
+            for grp in st.get("skills", []):
+                names = [x["name"] for x in grp["gems"]]
+                t.insert("end", ("★ " if grp.get("main") else "• ") + " + ".join(names) + "\n",
+                         "tb" if grp.get("main") else "t")
+            uniq = [f"{sl}: {it['name']}" for sl, it in (st.get("items") or {}).items()
+                    if (it.get("rarity") or "").lower() == "unique"]
+            if uniq:
+                t.insert("end", "Uniques: " + ", ".join(uniq) + "\n", "d")
+        t.insert("end", "\nTicked steps stay hidden. Not now hides a step until you've gained 3 levels.", "d")
+        t.configure(state="disabled")
+
+    def show_plan_card(self):
+        res = self._plan_result() if GAME == "poe2" else None
+        if not res or not res["guide"]:
+            self.card.show("Build Plan", [("No guide yet: open the Build Plan tab and paste a guide's Path of "
+                                           "Building code.", TEXT)], secs=15,
+                           link=("Open the Build Plan tab", lambda: self._open_tab("plan_tab")))
+            return
+        lines = []
+        for i, s in enumerate(res["now"], 1):
+            lines.append((f"{i}. {s['text']}", WARN if s["kind"] == "danger" else TEXT, i == 1))
+        if not res["now"]:
+            lines.append(("Nothing urgent. You're on track with the guide.", UP, True))
+        if res["coming"]:
+            lines.append("---")
+            lines.append(("Coming up: " + "; ".join(c["text"] for c in res["coming"][:3]), DIM))
+        self.card.show("Build Plan", lines, sub=res["guide"]["title"], secs=40,
+                       link=("Tick steps off on the Build Plan tab", lambda: self._open_tab("plan_tab")))
+
+    def _open_tab(self, attr):
+        try:
+            self.show_main()
+            if attr == "owned_tab":
+                self.nb.select(self.plan_tab)
+                self.plan_nb.select(self.owned_tab)
+                return
+            self.nb.select(getattr(self, attr))
+        except (tk.TclError, AttributeError):
+            pass
+
+    # ---------------- What I have tab
+    def _build_owned_tab(self, nb):
+        ot = ttk.Frame(nb, padding=8)
+        nb.add(ot, text="What I have")
+        self.owned_tab = ot
+        ttk.Label(ot, text="Your uncut gems, runes and soul cores, so the Build Plan knows what you can cut and socket. "
+                           "Left click a cell adds one, right click removes one. Tip: the game's Gems stash tab → "
+                           "Uncut sorts them by level, so you can count each row there.",
+                  style="Dim.TLabel", wraplength=px(880), justify="left").pack(anchor="w", pady=(0, 6))
+        sw = ttk.Frame(ot); sw.pack(fill="x", pady=(0, 6))
+        self.sweep_btn = ttk.Button(sw, text="Start stash sweep", command=self._sweep_toggle)
+        self.sweep_btn.pack(side="left")
+        self.sweep_fresh = tk.BooleanVar(value=False)
+        ttk.Checkbutton(sw, text="start from zero", variable=self.sweep_fresh).pack(side="left", padx=6)
+        self.sweep_lbl = ttk.Label(sw, text="Sweep: open a stash tab, hover each item and press Ctrl+C. Click Done "
+                                            "when finished.", style="Dim.TLabel")
+        self.sweep_lbl.pack(side="left", padx=6)
+        grid = tk.Frame(ot, bg=BG)
+        grid.pack(fill="x")
+        self.owned_cells = {}
+        cw = max(3, px(3))
+        for r, (kind, (title, lo, hi)) in enumerate(owned_mod.GEM_ROWS.items()):
+            tk.Label(grid, text=title, fg=GOLD, bg=BG, font=(F, 10, "bold"), anchor="w").grid(
+                row=r * 2, column=0, sticky="w", padx=(0, 8), pady=(6, 0), rowspan=2)
+            for lvl in range(lo, hi + 1):
+                c = lvl
+                tk.Label(grid, text=str(lvl), fg=DIM, bg=BG, font=(F, 8)).grid(row=r * 2, column=c, pady=(6, 0))
+                cell = tk.Label(grid, text="", width=cw, fg=TEXT, bg=BG3, font=(F, 10, "bold"), cursor="hand2",
+                                highlightthickness=1, highlightbackground=BRONZE_DIM)
+                cell.grid(row=r * 2 + 1, column=c, padx=1, pady=1)
+                cell.bind("<Button-1>", lambda e, k=kind, l=lvl: self._owned_add_gem(k, l))
+                cell.bind("<Button-3>", lambda e, k=kind, l=lvl: self._owned_add_gem(k, l, -1))
+                self.owned_cells[(kind, lvl)] = cell
+        low = ttk.Frame(ot); low.pack(fill="both", expand=True, pady=(10, 0))
+        ttk.Label(low, text="Runes, soul cores and other socketables", style="Gold.TLabel").pack(anchor="w")
+        ib = ttk.Frame(low); ib.pack(fill="x", pady=(2, 2))
+        ttk.Button(ib, text="+1", width=4, command=lambda: self._owned_item_step(1)).pack(side="left")
+        ttk.Button(ib, text="−1", width=4, command=lambda: self._owned_item_step(-1)).pack(side="left", padx=4)
+        ttk.Button(ib, text="Add by name…", command=self._owned_item_new).pack(side="left")
+        ttk.Button(ib, text="Clear everything…", command=self._owned_clear).pack(side="right")
+        self.owned_items = tk.Listbox(low, height=8, exportselection=False)
+        style_text(self.owned_items)
+        self.owned_items.pack(fill="both", expand=True)
+        ttk.Label(low, text="Ctrl+C a rune or soul core in game: its card has an Add button. During a sweep they're "
+                            "counted straight away.", style="Dim.TLabel").pack(anchor="w", pady=(4, 0))
+        self._refresh_owned_grid()
+
+    def _refresh_owned_grid(self):
+        cells = getattr(self, "owned_cells", None)
+        if not cells or not self.build:
+            return
+        o = owned_mod.ensure(self.build)
+        for (kind, lvl), cell in cells.items():
+            n = owned_mod.gem_count(o, kind, lvl)
+            try:
+                cell.configure(text=str(n) if n else "", bg=blend(GOLD, BG3, 0.35) if n else BG3)
+            except tk.TclError:
+                pass
+        lb = getattr(self, "owned_items", None)
+        if lb is not None:
+            lb.delete(0, "end")
+            for name, n in sorted(o["items"].items()):
+                lb.insert("end", f"{name}  ×{n}")
+        if self.sweep.on and getattr(self, "sweep_lbl", None) is not None:
+            self.sweep_lbl.configure(text=f"Sweeping: {self.sweep.count} counted"
+                                     + (f" · last: {self.sweep.last}" if self.sweep.last else ""))
+
+    def _owned_changed(self):
+        eng.save_build(self.build, BUILD_PATH)
+        self._refresh_owned_grid()
+        self._refresh_plan_view()
+
+    def _owned_add_gem(self, kind, lvl, n=1):
+        self._ensure_build()
+        new = owned_mod.add_gem(owned_mod.ensure(self.build), kind, lvl, n)
+        self._owned_changed()
+        self._flash(f"{owned_mod.GEM_ROWS[kind][0]} level {lvl}: you have {new}", secs=3)
+
+    def _owned_add_copy(self, got):
+        self._ensure_build()
+        desc = owned_mod.apply_copy(owned_mod.ensure(self.build), got)
+        self._owned_changed()
+        self._flash(f"Added to What I have: {desc}", secs=4)
+
+    def _owned_item_step(self, n):
+        sel = self.owned_items.curselection()
+        if not sel:
+            self._flash("Pick an item in the list first")
+            return
+        name = self.owned_items.get(sel[0]).rsplit("  ×", 1)[0]
+        owned_mod.add_item(owned_mod.ensure(self.build), name, n)
+        self._owned_changed()
+
+    def _owned_item_new(self):
+        self._ensure_build()
+        name = simpledialog.askstring("Exile Advisor", "Name (as the game shows it, e.g. Glacial Rune):",
+                                      parent=self.root)
+        if name and name.strip():
+            owned_mod.add_item(owned_mod.ensure(self.build), name.strip(), 1)
+            self._owned_changed()
+
+    def _owned_clear(self):
+        if self.build and messagebox.askyesno("Exile Advisor", "Clear every count on What I have for this character?"):
+            owned_mod.clear(owned_mod.ensure(self.build))
+            self._owned_changed()
+
+    def _sweep_toggle(self):
+        self._ensure_build()
+        if self.sweep.on:
+            n = self.sweep.stop()
+            self.sweep_btn.configure(text="Start stash sweep")
+            self.sweep_lbl.configure(text=f"Sweep done: {n} counted.")
+            self._owned_changed()
+            return
+        self.sweep.start(owned_mod.ensure(self.build), fresh=self.sweep_fresh.get())
+        self.sweep_btn.configure(text="✔ Done")
+        self.sweep_lbl.configure(text="Sweeping: hover each item in your stash and press Ctrl+C. Click Done when "
+                                      "finished." + (" (Paused: you're out of town.)" if self.in_combat() else ""))
+        self._owned_changed()
+
+    # ---------------- Look it up tab
+    def _build_lookup_tab(self, nb):
+        lt = ttk.Frame(nb, padding=8)
+        nb.add(lt, text="Look it up")
+        self.lookup_tab = lt
+        ttk.Label(lt, text="Quest items, permanent bonuses by area, how league mechanics work, and every skill gem. "
+                           "Ctrl+C a quest item in game for its note. Written in our own words, with links to the "
+                           "sources.", style="Dim.TLabel", wraplength=px(880), justify="left").pack(anchor="w", pady=(0, 6))
+        top = ttk.Frame(lt); top.pack(fill="x")
+        self.lookup_q = tk.StringVar()
+        e = ttk.Entry(top, textvariable=self.lookup_q, width=40)
+        e.pack(side="left")
+        self.lookup_q.trace_add("write", lambda *a: self._lookup_search())
+        ttk.Button(top, text="This area", command=self._lookup_here).pack(side="left", padx=6)
+        ttk.Button(top, text="Search the wiki", command=lambda: webbrowser.open(
+            lookup.wiki_search(self.lookup_q.get() or "Path of Exile 2"))).pack(side="left")
+        body = ttk.Frame(lt); body.pack(fill="both", expand=True, pady=(6, 0))
+        self.lookup_list = tk.Listbox(body, width=34, exportselection=False)
+        style_text(self.lookup_list)
+        self.lookup_list.pack(side="left", fill="y")
+        self.lookup_list.bind("<<ListboxSelect>>", lambda e: self._lookup_pick())
+        self.lookup_txt = tk.Text(body, wrap="word", height=20)
+        style_text(self.lookup_txt)
+        self.lookup_txt.configure(padx=12, pady=10)
+        self.lookup_txt.pack(side="left", fill="both", expand=True, padx=(8, 0))
+        add_scrollbar(self.lookup_txt, after=True)
+        for tag, fg_, font in (("title", GOLD, (F, 13, "bold")), ("gold", GOLD, (F, 10, "bold")),
+                               ("text", TEXT, (F, 10)), ("dim", DIM, (F, 9)), ("up", UP, (F, 10)),
+                               ("link", MOD_BLUE, (F, 9, "underline"))):
+            self.lookup_txt.tag_configure(tag, foreground=fg_, font=font)
+        self._lookup_rows = []
+        self._lookup_search()
+
+    def _lookup_search(self):
+        lb = getattr(self, "lookup_list", None)
+        if lb is None:
+            return
+        q = self.lookup_q.get().strip()
+        if len(q) < 2:
+            rows = [("mechanic", k, m["title"], "") for k, m in lookup.MECHANICS.items()]
+            rows += [("area", a, a, "") for a in lookup.AREAS]
+        else:
+            rows = lookup.search(q, limit=60)
+        self._lookup_rows = rows
+        lb.delete(0, "end")
+        icon = {"mechanic": "◆", "area": "⌖", "quest": "✉", "gem": "◇"}
+        for kind, _k, title, _s in rows:
+            lb.insert("end", f"{icon.get(kind, '•')} {title}")
+
+    def _lookup_render(self, title, lines, link=None):
+        t = self.lookup_txt
+        t.configure(state="normal")
+        t.delete("1.0", "end")
+        t.insert("end", title + "\n", "title")
+        for ln in lines:
+            if ln == "---" or ln[0] == "---":
+                t.insert("end", "\n")
+                continue
+            t.insert("end", ln[0] + "\n", ln[1] if ln[1] in ("gold", "text", "dim", "up") else "text")
+        if link:
+            t.insert("end", "\n")
+            t.tag_bind("lk", "<Button-1>", lambda e, u=link[1]: webbrowser.open(u))
+            t.insert("end", "↗ " + link[0], ("link", "lk"))
+        t.configure(state="disabled")
+
+    def _lookup_pick(self):
+        sel = self.lookup_list.curselection()
+        if not sel or sel[0] >= len(self._lookup_rows):
+            return
+        kind, key, title, _s = self._lookup_rows[sel[0]]
+        if kind == "mechanic":
+            m = lookup.MECHANICS[key]
+            src = m["sources"][0] if m.get("sources") else None
+            self._lookup_render(m["title"], lookup.mechanic_lines(key), src)
+        elif kind == "area":
+            self._lookup_area(key)
+        elif kind == "quest":
+            hit = lookup.quest_item(key)
+            self._lookup_render(key, lookup.quest_lines(*hit), (hit[0] + " on the wiki", lookup.wiki_search(hit[0])))
+        else:
+            self._open_skills(key)
+
+    def _lookup_area(self, area):
+        act = lookup.AREA_ACT.get(area)
+        self._lookup_render(area + (f"  (Act {act})" if act else ""), lookup.area_lines(area, self._bonuses_done()),
+                            lookup.SRC_PERMANENT)
+        # click a bonus line to tick it off (kept per character)
+        t = self.lookup_txt
+        for i, (what, _how, _r) in enumerate(lookup.area_notes(area)):
+            line = 3 + i * 2                     # title, heading, then two lines per bonus
+            tag = f"bonus{i}"
+            t.tag_add(tag, f"{line}.0", f"{line}.end")
+            t.tag_configure(tag, underline=False)
+            t.tag_bind(tag, "<Button-1>", lambda e, k=lookup.bonus_key(area, what): (
+                self._toggle_bonus(k), self._lookup_area(area)))
+            t.tag_bind(tag, "<Enter>", lambda e: t.configure(cursor="hand2"))
+            t.tag_bind(tag, "<Leave>", lambda e: t.configure(cursor=""))
+        t.configure(state="normal")
+        t.insert("end", "\n\nClick a line to tick it off.", "dim")
+        t.configure(state="disabled")
+
+    def _lookup_here(self):
+        a = self.area or ""
+        mk = lookup.mechanic_for_area(a)
+        if mk:
+            m = lookup.MECHANICS[mk]
+            self._lookup_render(m["title"], lookup.mechanic_lines(mk), m["sources"][0])
+        elif lookup.area_notes(a):
+            self._lookup_area(a)
+        else:
+            self._lookup_render(a or "No area yet", [("I have no notes for this area. The game log tells me where you "
+                                                      "are once you change zones.", "dim")])
+
+    def show_lookup(self):
+        a = self.area or ""
+        mk = lookup.mechanic_for_area(a)
+        if mk:
+            self.show_mechanic(mk)
+        elif lookup.area_notes(a):
+            self.card.show(a, colour_lines(lookup.area_lines(a, self._bonuses_done())), sub="worth doing here", secs=None,
+                           link=("Where each one is (opens your browser)", lookup.SRC_PERMANENT[1]))
+        else:
+            self._open_tab("lookup_tab")
 
     # ---------------- Skills tab
     def _build_skills_tab(self, nb):
@@ -6015,6 +6788,35 @@ HOWTO = [
    → ExileAdvisor → Save.
 4. Played on another platform (like PS5)? Home → Set my level… once.
 That's it. Everything else is optional."""),
+
+("Build Plan: follow a guide (PoE2)", """
+1. Find a build (Build Plan → Find a guide opens Maxroll or Mobalytics in your
+   browser) and click the guide's Copy PoB / Export to PoB button.
+2. Build Plan → Paste guide 1. A second guide (say, endgame) goes in Guide 2;
+   the plan switches to it at the level you pick.
+3. "Do this now" lists up to five steps that matter, best first: low
+   resistances, the gem to cut for the guide's skills, its supports, empty
+   sockets, the uniques it uses. Tick ✔ Done, or Not now (back after 3 levels).
+4. Optional: Paste my build (your own PoB export) to compare passive trees.
+   "How do I copy a PoB code?" shows the steps.
+The code is read here on your PC. Exile Advisor never opens the guide sites.
+Quick menu → Build Plan shows the steps in game."""),
+
+("What I have: uncut gems, runes, soul cores (PoE2)", """
+Build Plan → What I have. Left click a cell adds one, right click removes one.
+Uncut Skill Gems go to level 20, Spirit 4-20, Support 1-5. The game's Gems
+stash tab → Uncut sorts them by level, so you can count each row there.
+Faster: Start stash sweep, hover each item in a stash tab and press Ctrl+C,
+then click Done. It pauses while you're out of town. Ctrl+C on an uncut gem or
+rune also shows an Add button on its card."""),
+
+("Look it up: quest items, areas, mechanics (PoE2)", """
+Ctrl+C a quest item: what it's for and where to take it.
+Entering an area with a permanent bonus (Spirit, resistances, passive points)
+shows a short checklist; entering a league mechanic like Atziri's Temple shows
+how it works. Look it up tab: search anything, click a bonus to tick it off.
+In town these cards stay until you click them. Out in a combat area you only
+get a slim notice that fades; the card waits until you're back in town."""),
 
 ("Is this item better? (Ctrl+C)", """
 Hover any item (on the ground, in your stash, at a vendor) and press Ctrl+C.

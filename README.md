@@ -82,10 +82,22 @@ Stop googling which supports go with which skill.
 
 It only suggests supports the game's own rules allow on that skill, and puts the ones the game itself recommends first. Each support is labelled **✔ Works** (the game's rules allow it) or **★ Game's pick** (GGG lists it for that skill), so you know what a suggestion rests on. For proven builds, every skill links to Maxroll and Mobalytics guides, opened in your own browser (Exile Advisor doesn't download those pages). The data comes straight from the game files (via RePoE, MIT) and is updated each patch. It's a starting point, not a damage calculator: for exact numbers, use Path of Building.
 
-## Crafting & selling (PoE2)
-Ctrl+C items as you loot and Exile Advisor reads every mod's **tier** (T1 = best) from the game's own data, no advanced copy needed. Items worth your time get a **gold banner** and a crafting card:
+## Build Plan (PoE2)
+Follow a guide without alt-tabbing. Copy a guide's Path of Building code (Maxroll and Mobalytics guides have a Copy PoB button), click **Build Plan → Paste guide 1**, and you get **Do this now**: up to five steps that matter, best first. That covers low resistances, which uncut gem to cut for the guide's skills, its supports, empty sockets and the uniques it uses. Tick steps off, or say *Not now*. Levelling stages switch by your level, and you can keep two guides per character (levelling and endgame). Paste your own PoB export too and it compares passive trees.
 
-- **💰 Worth a price check:** 3 or more top-tier mods buyers want. Don't craft on it first.
+**What I have** (inside Build Plan) is a clickable grid of your uncut gems by level, plus runes and soul cores, so the plan knows what you can cut. A **stash sweep** counts them as you Ctrl+C through a stash tab.
+
+The build code is decoded on your PC. Exile Advisor never opens Maxroll, Mobalytics or any guide site: you copy the code there yourself. Path of Building doesn't need to be installed.
+
+## Look it up (PoE2)
+Ctrl+C a quest item to see what it's for and where to take it. Entering an area with a permanent bonus (Spirit, resistances, passive points, Acts 1-4) shows a short checklist, and entering a league mechanic like Atziri's Temple explains what to do. The **Look it up** tab searches all of it plus every skill gem. Notes are written in our own words and link to their sources (the PoE2 wiki and others); no wiki text is copied.
+
+In town these cards stay until you click them. In a combat area you only get a slim notice that fades, and the card waits until you're back in town.
+
+## Crafting & selling (PoE2)
+Ctrl+C items as you loot and Exile Advisor reads every mod's **tier** (T1 = best) from the game's own data, no advanced copy needed. Items worth your time get a **pulsing banner** (gold to sell, teal to craft, orange for uniques) and a crafting card:
+
+- **💰 Worth a price check:** top-tier mods buyers want. *Settings → Value alerts* sets how many: Strict (3), Normal (2 plus 3 good ones) or Generous (2). Don't craft on it first.
 - **⚒ Crafting project:** strong mods with room for more, or a strong magic start.
 - **⚒ Crafting base:** a top base at item level 75+ (81+ rolls the very best tiers).
 

@@ -4,6 +4,43 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.18.0-beta] - 2026-12-20
+
+### Added
+- **Build Plan (PoE2):** paste a guide's Path of Building code (most Maxroll and Mobalytics guides have a Copy PoB
+  button) and get **Do this now**: up to five steps that matter, best first. Low resistances, the uncut gem to cut
+  for the guide's main skill and buffs, its supports, empty sockets, and the uniques it uses. Each step has
+  **✔ Done** and **Not now** (back after 3 levels). **Coming up** lists skills that need a higher-level gem, and
+  the guide's next stage. Guides with levelling stages ("Act 1-3", "Endgame") switch by your level, or pick a stage
+  by hand. **Two guides per character** (for example levelling and endgame), switching at a level you choose.
+  Optional: paste your own PoB export to compare passive trees. Quick menu → Build Plan shows the steps in game.
+  The code is decoded here on your PC: PoB doesn't need to be installed, and guide sites are never fetched.
+- **What I have (PoE2):** a clickable grid of your uncut gems by level (Skill 1-20, Spirit 4-20, Support 1-5),
+  plus runes and soul cores. Left click adds, right click removes. **Stash sweep:** Ctrl+C each item in a stash
+  tab and they're counted, until you click Done (it pauses while you're out of town). Uncut gem and rune cards
+  have an **Add to What I have** button. Saved per character and included in backups.
+- **Look it up (PoE2):** Ctrl+C a quest item for what it's for and where to take it (Golden Emblem, Gemrot Skull,
+  Corpse-snake Venom and more). Entering an area with a permanent bonus (Acts 1-4: Spirit, resistances, passive
+  points) shows a checklist you can tick off; entering Atziri's Temple explains the Temple Console. A new **Look it
+  up** tab searches all of it plus every skill gem. Written in our own words, with links to the sources.
+- **Value alerts you can't miss:** items worth a price check get a pulsing glow: **gold** to sell, **teal** to
+  craft, **orange** for uniques. Valuable currency stacks get a gold "Valuable: don't vendor it" line.
+  Settings → Value alerts: **Strict, Normal (new default) or Generous**, and an optional chime.
+
+### Changed
+- **Pop-ups never sit over a fight:** explainer cards stay until clicked only in town or your hideout. In a combat
+  area you get a slim notice at the top of the screen that fades; the card opens when you click it or when you're
+  back in town. Item cards (Ctrl+C) keep their timer, as before.
+- **Uncut Support Gem with no skills known** now suggests supports the game recommends most for your weapon,
+  instead of only "copy your skills first".
+- **Uncut Spirit Gem card:** a reason every option shares ("you have no buff yet") is said once at the top.
+- Normal value alerts flag rares with 2 top-tier mods and 3 good ones (Strict keeps the old rule of 3, or 2 and 4).
+
+### Fixed
+- **Quick menu:** *Currency prices* went missing from the menu when overlays weren't in move mode (the menu removed
+  the wrong row). The Move overlays row is now found by name.
+- A "worth a price check" item no longer shows a DISENCHANT tag under its banner.
+
 ## [1.17.3-beta] - 2026-12-19
 
 ### Fixed

@@ -634,7 +634,8 @@ check("Chain doesn't show for a skill that can't chain",
       all(r["family"] != "Chain" for r in _gm.supports_for(_nonproj, None, limit=100)), _nonproj)
 check("support tiers grouped (Chain I/II/III)", any(len(r["tiers"]) > 1 for r in _sups))
 _b = mike(32)
-check("support cut asks for your skills first", "Copy" in _gm.cut_options(2, "support", _b)["verdict"])
+check("support cut with no skills known: general picks, and asks for your skills",
+      "Ctrl+C your skill gems" in _gm.cut_options(2, "support", _b)["verdict"])
 _gm.add_skill(_b, "Lightning Arrow")
 check("first damage skill becomes the main skill", _b.gems.get("main_skill") == "Lightning Arrow")
 _o = _gm.cut_options(5, "skill", _b)
@@ -975,6 +976,148 @@ check("moving weapons between sets: set I to an empty set III leaves set I empty
       and _ws4.weapon_sets["Weapon set III"].name == "Storm Point"
       and e.swap_weapon_places(_ws4, "Weapon set III", "Weapon 1") and _ws4.slots["Weapon 1"].name == "Storm Point"
       and not e.swap_weapon_places(_ws4, "Weapon set II", "Weapon set III"))
+
+
+# ================= 1.18: value alerts, What I have, Build Plan, Look it up, combat-safe pop-ups
+import base64 as _b64, zlib as _zl  # noqa: E402
+import advisor_owned as ow  # noqa: E402
+import advisor_plan as pl  # noqa: E402
+import advisor_lookup as lk  # noqa: E402
+import advisor_craft as cr18  # noqa: E402
+import advisor_gems as gm18  # noqa: E402
+
+# --- value alert thresholds
+_st, _dc = [1, 2], [1, 2, 3]
+check("value alerts: Strict needs 3 top mods (or 2 + 4 decent); Normal 2 + 3; Generous 2",
+      not cr18._worth_selling(_st, _dc, "Strict") and cr18._worth_selling(_st, _dc, "Normal")
+      and cr18._worth_selling(_st, [1, 2], "Generous") and not cr18._worth_selling(_st, [1, 2], "Normal"))
+check("three top-tier mods sell at every setting",
+      all(cr18._worth_selling([1, 2, 3], [1, 2, 3], s_) for s_ in cr18.STRICTNESS))
+
+# --- gem cards: a support gem with no skills known still gets useful picks
+_gs = gm18.cut_options(3, "support", None)
+check("Uncut Support Gem with no skills known: general picks the game recommends, none above its level",
+      _gs.get("general") and _gs["now"] and all(r["tier"] <= 3 for r in _gs["now"])
+      and "recommends" in _gs["now"][0]["why"], _gs.get("verdict"))
+_gw = gm18._general_supports(3, {"groups": {"Mace"}, "colour": "r"}, 6)
+check("general support picks follow your weapon", _gw["now"] and "your weapon" in _gw["now"][0]["why"])
+
+# --- What I have
+_b18 = e.Build(level=36)
+_o = ow.ensure(_b18)
+check("gem levels: skill 1-20, spirit 4-20, support 1-5",
+      ow.levels("skill")[0] == 1 and ow.levels("skill")[-1] == 20 and ow.levels("spirit")[0] == 4
+      and ow.levels("support")[-1] == 5)
+ow.add_gem(_o, "skill", 9, 2); ow.add_gem(_o, "skill", 12); ow.add_gem(_o, "support", 9)
+check("adding gems counts them; a support level past 5 is clamped to 5",
+      ow.gem_count(_o, "skill", 9) == 2 and ow.gem_count(_o, "support", 5) == 1 and ow.best_gem(_o, "skill") == 12)
+check("cheapest gem that can make a tier-10 skill is your level 12", ow.gems_at_least(_o, "skill", 10) == 12)
+ow.add_gem(_o, "skill", 12, -5)
+check("removing below zero empties the cell", ow.gem_count(_o, "skill", 12) == 0 and "12" not in _o["gems"]["skill"])
+_uncut = "Item Class: Uncut Skill Gems\nRarity: Currency\nUncut Skill Gem (Level 7)\n--------\nStack Size: 1/1\n"
+_rune = ("Item Class: Socketables\nRarity: Currency\nBody Rune\n--------\nStack Size: 3/10\n--------\n"
+         "Martial Weapons: Leeches 2.5% of Physical Damage as Life\nArmour: +30 to maximum Life\n")
+_core = ("Item Class: Socketables\nRarity: Currency\nSoul Core of Azcapa\n--------\nStack Size: 1/10\n--------\n"
+         "Martial Weapons: +15 to Spirit\nArmour: 10% increased Rarity of Items found\n")
+check("Ctrl+C reads uncut gems, runes and soul cores with their stack size",
+      ow.read_copy(_uncut) == ("gem", "skill", 7, 1) and ow.read_copy(_rune) == ("item", "Body Rune", 3)
+      and ow.read_copy(_core) == ("item", "Soul Core of Azcapa", 1))
+check("ordinary gear isn't counted", ow.read_copy(ITEMS["helmet"]) is None)
+_sw = ow.Sweep()
+check("sweep off: nothing counted", _sw.take(_o, _rune) is None)
+_sw.start(_o)
+check("sweep paused in a combat area", _sw.take(_o, _rune, in_combat=True) is None
+      and ow.ensure(_b18)["items"].get("Body Rune", 0) == 0)
+_sw.take(_o, _rune); _sw.take(_o, _uncut)
+check("sweep counts copies until Done", _o["items"]["Body Rune"] == 3 and ow.gem_count(_o, "skill", 7) == 1
+      and _sw.stop() == 4 and not _sw.on)
+_sw.start(_o, fresh=True)
+check("a fresh sweep starts from zero", ow.total(_o) == 0)
+ow.add_gem(_o, "skill", 9, 2); ow.add_gem(_o, "support", 3)
+_rt18 = e.Build.from_json(json.loads(json.dumps(_b18.to_json())))
+check("What I have is saved with the character", ow.gem_count(_rt18.owned, "skill", 9) == 2)
+
+# --- Build Plan from a PoB code
+_xml = open(os.path.join(HERE, "fixtures", "pob_guide.xml"), encoding="utf-8").read()
+_code = _b64.urlsafe_b64encode(_zl.compress(_xml.encode())).decode()
+_gd = pl.guide_from_code(_code)
+check("a PoB code is read here: class, ascendancy, two stages with levels from their titles",
+      _gd["ascendancy"] == "Titan" and [s_["from_level"] for s_ in _gd["stages"]] == [1, 65]
+      and _gd["stages"][1]["points"] == 30, [s_["from_level"] for s_ in _gd["stages"]])
+check("PoB support names with or without a tier are matched to the game's",
+      pl.resolve_gem("Brutality") == ("Brutality I", "support") and pl.resolve_gem("Rolling Slam")[1] == "skill")
+check("main skill per stage", pl.main_skill(_gd, _gd["stages"][0]) == "Rolling Slam"
+      and pl.main_skill(_gd, _gd["stages"][1]) == "Earthquake")
+check("stage titles: acts, levels, endgame",
+      pl.stage_level("Act 3") == 29 and pl.stage_level("Level 40+") == 40 and pl.stage_level("Endgame") == 65
+      and pl.stage_level("Early maps") == 65 and pl.stage_level("Notes") is None)
+for _bad in ("", "Item Class: Rings\nRarity: Rare", "hello"):
+    try:
+        pl.guide_from_code(_bad)
+        check("not a build code is refused with a reason", False, _bad)
+    except ValueError:
+        check("not a build code is refused with a reason", True)
+_p = pl.ensure(_b18)
+pl.add_guide(_p, _gd)
+_r = pl.all_steps(_p, _b18, _o, 36)
+_txt = [s_["text"] for s_ in _r["now"]]
+check("at level 36 the plan follows the Act 1-3 stage", _r["stage"]["title"] == "Act 1-3")
+check("Do this now: cut your level 9 gem into the guide's main skill, first",
+      _txt and _txt[0] == "Cut your Uncut Skill Gem (level 9) into Rolling Slam", _txt)
+check("the guide's supports and its unique are listed",
+      any(t_.startswith("Supports for Rolling Slam") for t_ in _txt) and any("Wanderlust" in t_ for t_ in _txt))
+check("Coming up: the endgame skill at level 65", any("Level 65: Earthquake" == c["text"] for c in _r["coming"]))
+check("at most five steps", len(_r["now"]) <= 5)
+gm18.add_skill(_b18, "Rolling Slam")
+check("a skill you've copied isn't asked for again",
+      not any("Rolling Slam" in s_["text"] and s_["id"].startswith("cut:") for s_ in pl.all_steps(_p, _b18, _o, 36)["now"]))
+_sid = pl.all_steps(_p, _b18, _o, 36)["now"][0]["id"]
+pl.mark(_p, _sid, "done", 36)
+check("a ticked step stays hidden", all(s_["id"] != _sid for s_ in pl.all_steps(_p, _b18, _o, 36)["now"]))
+_sid2 = pl.all_steps(_p, _b18, _o, 36)["now"][0]["id"]
+pl.mark(_p, _sid2, "notnow", 36)
+check("Not now comes back after 3 levels",
+      all(s_["id"] != _sid2 for s_ in pl.all_steps(_p, _b18, _o, 38)["now"])
+      and any(s_["id"] == _sid2 for s_ in pl.all_steps(_p, _b18, _o, 39)["now"]))
+_g2 = json.loads(json.dumps(_gd)); _g2["title"] = "Second guide"
+pl.add_guide(_p, _g2)
+check("two guides per character; guide 2 takes over at the switch level",
+      len(_p["guides"]) == 2 and pl.current_guide(_p, 36)[0] == 0 and pl.current_guide(_p, _p["switch_level"])[0] == 1)
+pl.add_guide(_p, _gd, 1)
+check("a third paste replaces guide 2, never adds a third", len(_p["guides"]) == 2)
+_p["active"] = 1
+check("follow a guide by hand", pl.current_guide(_p, 10)[0] == 1)
+_p["active"] = "auto"
+_mine = json.loads(json.dumps(_gd)); _mine["stages"][_mine["active_stage"]]["points"] = 4   # your tree today
+_p["mine"] = _mine
+check("with your own export, missing passives are counted",
+      any(s_["id"].startswith("points:") for s_ in pl.all_steps(_p, _b18, _o, 20)["now"]))
+_rt = e.Build.from_json(json.loads(json.dumps(_b18.to_json())))
+check("the plan is saved with the character", len(_rt.plan["guides"]) == 2 and _rt.plan["mine"])
+check("guide sites are only opened in the browser, never fetched",
+      all(u.startswith("https://") for _n, u in pl.GUIDE_SITES) and "urlopen" not in open(
+          os.path.join(os.path.dirname(HERE), "advisor_plan.py"), encoding="utf-8").read())
+
+# --- Look it up
+check("quest item notes: Golden Emblem and Gemrot Skull",
+      lk.quest_item("Golden Emblem")[1][0].startswith("Sell it to Oswald")
+      and "+30 Spirit" in lk.quest_item("gemrot skull")[1][0])
+check("area notes from the game log name: The Azak Bog", lk.area_notes("The Azak Bog")[0][0].startswith("Ignagduk"))
+check("ticked bonuses show ✔ and an area with all ticked has none left",
+      lk.bonuses_left("The Azak Bog", [lk.bonus_key("The Azak Bog", "Ignagduk, the Bog Witch")]) == 0
+      and lk.area_lines("The Azak Bog", [lk.bonus_key("The Azak Bog", "Ignagduk, the Bog Witch")])[1][0].startswith("✔"))
+check("a mechanic is found from its area name", lk.mechanic_for_area("Temple of Atziri") == "temple"
+      and lk.mechanic_for_area("The Azak Bog") is None)
+_hits = lk.search("room cards")
+check("search finds the temple from 'room cards'", _hits and _hits[0][1] == "temple")
+check("search finds quest items and gems", any(h[0] == "quest" for h in lk.search("oswald"))
+      and any(h[0] == "gem" for h in lk.search("rolling slam")))
+check("every mechanic links a source", all(m["sources"] for m in lk.MECHANICS.values()))
+
+# --- combat-safe pop-ups
+check("towns and hideouts are safe; combat areas aren't; no area yet counts as town",
+      auto.is_safe_area("Ziggurat Encampment") and auto.is_safe_area("Felled Hideout")
+      and not auto.is_safe_area("The Azak Bog") and auto.is_safe_area(None))
 
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

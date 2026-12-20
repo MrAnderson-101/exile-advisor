@@ -344,3 +344,24 @@ def describe(build) -> str:
             "Elemental" if (p.get("element") or "").startswith("Mixed") and p.get("style") != "Minions" else None,
             p.get("defence_resolved") or p.get("defence")]
     return " · ".join(b for b in bits if b)
+
+
+# ---------------------------------------------------------------- safe areas (towns and hideouts)
+# Pop-ups that need a click only stay up in these; out in a combat area they shrink to a fading notice.
+TOWNS = {
+    # PoE2
+    "Clearfell Encampment", "The Ardura Caravan", "Ziggurat Encampment", "Kingsmarch", "The Ziggurat Refuge",
+    "Ziggurat Refuge", "The Refuge",
+    # PoE1
+    "Lioneye's Watch", "The Forest Encampment", "The Sarn Encampment", "Highgate", "Overseer's Tower",
+    "The Bridge Encampment", "Oriath Docks", "Oriath", "Karui Shores", "The Rogue Harbour", "Kingsmarch",
+}
+_SAFE = re.compile(r"Hideout|Encampment|Refuge|Caravan|Menagerie|Rogue Harbour", re.I)
+
+
+def is_safe_area(area: str) -> bool:
+    """True for towns and hideouts (no monsters), False for anything else, including unknown areas.
+    No area yet (the log hasn't said) counts as safe: you're most likely in town after logging in."""
+    if not area:
+        return True
+    return area in TOWNS or bool(_SAFE.search(area))

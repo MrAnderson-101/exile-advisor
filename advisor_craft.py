@@ -209,7 +209,21 @@ def read_mods(item):
 
 
 # ---------------------------------------------------------------- the assessment
-def assess(item, ssf=False, league=DEFAULT_LEAGUE):
+# How easily an item counts as "worth a price check" (Settings → value alerts). Strict was the only rule
+# before 1.18: three top-tier mods buyers want. Normal and Generous show more candidates.
+STRICTNESS = ("Strict", "Normal", "Generous")
+
+
+def _worth_selling(strong, decent, strictness="Normal"):
+    s, d = len(strong), len(decent)
+    if strictness == "Strict":
+        return s >= 3 or (s >= 2 and d >= 4)
+    if strictness == "Generous":
+        return s >= 2 or (s >= 1 and d >= 3)
+    return s >= 3 or (s >= 2 and d >= 3)
+
+
+def assess(item, ssf=False, league=DEFAULT_LEAGUE, strictness="Normal"):
     """{'kind': 'sell'|'craft'|'base'|'', 'headline', 'reasons', 'steps', 'trade_url', 'mods', ...}"""
     res = {"kind": "", "headline": "", "reasons": [], "steps": [], "trade_url": "", "mods": [], "base": ""}
     rarity = (getattr(item, "rarity", "") or "").lower()
@@ -236,7 +250,7 @@ def assess(item, ssf=False, league=DEFAULT_LEAGUE):
     open_any = known and ((open_pre or 0) + (open_suf or 0)) > 0
     hi_ilvl = ilvl >= 75
 
-    if rarity == "rare" and (len(strong) >= 3 or (len(strong) >= 2 and len(decent) >= 4)):
+    if rarity == "rare" and _worth_selling(strong, decent, strictness):
         res["kind"] = "sell"
         res["headline"] = "Worth a price check: strong mods buyers want" if not ssf else "A strong item: keep it"
     elif not corrupted and rarity == "rare" and len(strong) >= 2 and open_any:

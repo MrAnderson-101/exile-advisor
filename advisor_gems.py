@@ -350,8 +350,7 @@ def _support_options(level: int, prof: dict, limit: int) -> dict:
     targets = [s for s in ([prof["main"]] if prof["main"] else []) + prof["skills"] if s]
     targets = list(dict.fromkeys(targets))
     if not targets:
-        return {"now": [], "later": [], "owned": [],
-                "verdict": "Copy (Ctrl+C) the skill gems you use first, so I know what to support."}
+        return _general_supports(level, prof, limit)
     rows = {}
     for i, sk in enumerate(targets[:5]):
         for r in supports_for(sk, prof.get("_build"), limit=40, max_tier=level):
@@ -369,6 +368,44 @@ def _support_options(level: int, prof: dict, limit: int) -> dict:
     now = sorted(rows.values(), key=lambda r: -r["score"])[:limit]
     verdict = f"Best pick: {now[0]['name']} for {now[0]['for']}" if now else "No supports at this level fit your skills."
     return {"now": now, "later": [], "verdict": verdict, "owned": []}
+
+
+def _general_supports(level: int, prof: dict, limit: int) -> dict:
+    """No skills known yet: supports of this level that work with the most skills for your weapon and
+    attribute colour, so the card is still useful. Marked as general picks."""
+    d = load()
+    groups, colour = prof.get("groups") or set(), prof.get("colour") or ""
+    pool = [(n, e) for n, e in d["skills"].items() if e.get("kind") == "active" and e.get("tier")
+            and (not groups or not e.get("weapons") or set(e["weapons"]) & groups)
+            and (not colour or e.get("color") in (colour, "w"))]
+    # how often the game itself recommends each support family for skills you could use
+    rec_count = {}
+    for _n, e in pool:
+        for r in set(family(x) for x in e.get("rec", [])):
+            rec_count[r] = rec_count.get(r, 0) + 1
+    fams = {}
+    for sname, sup in d["supports"].items():
+        t = sup.get("tier") or 0
+        if not t or t > level or sup.get("lineage"):
+            continue
+        fit = sum(1 for _n, e in pool if can_support(sup, e))
+        recs = rec_count.get(family(sname), 0)
+        if not fit or not recs:
+            continue
+        score = recs * 10 + fit * 0.2 + t * 3 + (4 if groups and set(sup.get("weapons", [])) & groups else 0)
+        if colour and sup.get("color") == colour:
+            score += 3
+        fam = family(sname)
+        if fam not in fams or score > fams[fam]["score"]:
+            fams[fam] = {"name": sname, "tier": t, "for": "", "score": score, "desc": sup.get("text", ""),
+                         "lines": sup.get("lines", []),
+                         "why": f"the game recommends it for {recs} skill{'s' if recs != 1 else ''}"
+                                + (" for your weapon" if groups else "")}
+    now = sorted(fams.values(), key=lambda r: -r["score"])[:limit]
+    verdict = ("Good all-round picks for your weapon" if groups else "Good all-round picks") + \
+        " (Ctrl+C your skill gems for picks made for them)"
+    return {"now": now, "later": [], "owned": [], "verdict": verdict if now else
+            "Copy (Ctrl+C) the skill gems you use first, so I know what to support.", "general": True}
 
 
 # ---------------------------------------------------------------- copied gem text

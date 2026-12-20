@@ -527,11 +527,13 @@ class Build:
     profile: dict = field(default_factory=dict)      # class / style / element / defence the player picked
     gems: dict = field(default_factory=dict)         # {"skills": [names], "main_skill": name}: advisor_gems
     weapon_sets: dict = field(default_factory=dict)  # "Weapon set II"/"Weapon set III" -> Item (swap sets)
+    plan: dict = field(default_factory=dict)         # Build Plan guides and ticked steps: advisor_plan
+    owned: dict = field(default_factory=dict)        # What I have: uncut gems, runes...: advisor_owned
 
     def to_json(self) -> dict:
         return {"name": self.name, "level": self.level, "char_class": self.char_class,
                 "player_stats": self.player_stats, "weights": self.weights, "profile": self.profile,
-                "gems": self.gems,
+                "gems": self.gems, "plan": self.plan, "owned": self.owned,
                 "slots": {k: v.__dict__ for k, v in self.slots.items()},
                 "weapon_sets": {k: v.__dict__ for k, v in self.weapon_sets.items()}}
 
@@ -539,7 +541,8 @@ class Build:
     def from_json(cls, d: dict) -> "Build":
         b = cls(name=d.get("name", "My build"), level=d.get("level", 100), char_class=d.get("char_class", ""),
                 player_stats=d.get("player_stats", {}), weights=d.get("weights", {}),
-                profile=d.get("profile", {}), gems=d.get("gems", {}))
+                profile=d.get("profile", {}), gems=d.get("gems", {}), plan=d.get("plan", {}) or {},
+                owned=d.get("owned", {}) or {})
         fields = set(Item.__dataclass_fields__)
         for k, v in d.get("slots", {}).items():
             it = Item(**{f: val for f, val in v.items() if f in fields})
