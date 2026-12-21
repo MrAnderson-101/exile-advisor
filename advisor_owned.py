@@ -150,11 +150,15 @@ class Sweep:
         self.on = False
         self.count = 0
         self.last = ""
+        self.added = {}          # this sweep: 'Uncut Skill Gem (level 9)' / 'Glacial Rune' -> how many
+        self.currency = {}       # this sweep: currency name -> how many (not kept: just for the totals)
+        self.gear = {}           # this sweep: slot -> (upgrade %, item name) for gear worth wearing
 
     def start(self, owned: dict, fresh: bool = False):
         if fresh:
             clear(owned)
         self.on, self.count, self.last = True, 0, ""
+        self.added, self.currency, self.gear = {}, {}, {}
 
     def stop(self) -> int:
         self.on = False
@@ -166,7 +170,44 @@ class Sweep:
             return None
         got = read_copy(text)
         if not got:
-            return ""
+            cur = read_currency(text)
+            if not cur:
+                return ""
+            name, n = cur
+            self.currency[name] = self.currency.get(name, 0) + n
+            self.last = f"{name} ×{n}"
+            self.count += n
+            return self.last
         self.last = apply_copy(owned, got)
+        key = self.last.rsplit(" ×", 1)[0]
+        self.added[key] = self.added.get(key, 0) + got[-1]
         self.count += got[-1]
         return self.last
+
+    def note_gear(self, slot: str, pct: float, name: str):
+        """A piece of gear copied during the sweep that beats what you wear: keep the best one per slot."""
+        if slot and pct and (slot not in self.gear or pct > self.gear[slot][0]):
+            self.gear[slot] = (round(pct), name)
+
+
+def read_currency(text: str):
+    """A copied stackable currency (orbs, shards, omens...) -> (name, stack size), or None. Runes, soul cores
+    and uncut gems are counted by read_copy() instead."""
+    if not text or "Item Class:" not in text:
+        return None
+    head = text.split("--------")[0]
+    cls = re.search(r"Item Class:\s*(.+)", head)
+    cls = cls.group(1).strip() if cls else ""
+    if not (cls.startswith("Stackable Currency") or cls in ("Omen", "Omens", "Distilled Emotions", "Catalysts",
+                                                            "Splinters", "Breach Splinters")):
+        return None
+    lines = [ln.strip() for ln in head.splitlines() if ln.strip() and ":" not in ln]
+    name = lines[-1] if lines else ""
+    if not name or SOCKETABLE_WORDS.search(name):
+        return None
+    stack = _STACK.search(text)
+    try:
+        n = int(stack.group(1).replace(",", "").replace(".", "")) if stack else 1
+    except ValueError:
+        n = 1
+    return name, max(1, n)

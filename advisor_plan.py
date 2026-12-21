@@ -40,10 +40,25 @@ def resolve_gem(name: str):
     for t in tries:
         n, e, kind = gems.find(t)
         if n:
-            if kind == "skill" and (e or {}).get("kind") == "spirit":
+            if kind == "skill" and ((e or {}).get("kind") == "spirit" or is_persistent(e)):
                 return n, "spirit"
             return n, kind
     return raw, ""
+
+
+def is_persistent(entry) -> bool:
+    """A persistent buff (Heralds, Wind Dancer, Ghost Dance...): these reserve Spirit and are cut from Uncut
+    Spirit Gems. The gem data marks meta gems as 'spirit'; buffs are 'active' with a 'While active' text."""
+    d = (entry or {}).get("desc") or ""
+    return d.startswith("While active")
+
+
+_LINK_ID = re.compile(r"\s*\{[\d,\s]+\}\s*$")
+
+
+def clean_title(t: str) -> str:
+    """PoB 2's loadout titles can end in a link id ('Act 1-3 {1}'): drop it."""
+    return _LINK_ID.sub("", t or "").strip()
 
 
 def stage_level(title: str) -> int | None:
@@ -70,7 +85,7 @@ def stage_level(title: str) -> int | None:
 def _skills(skill_parent) -> list:
     out = []
     for i, sk in enumerate(skill_parent.findall("Skill"), 1):
-        if sk.get("enabled", "true") == "false":
+        if sk.get("enabled", "true") == "false" or sk.get("removed") == "true":
             continue
         gl = []
         for ge in sk.findall("Gem"):
@@ -123,7 +138,7 @@ def parse_pob(xml_text: str) -> dict:
         sets = skills_el.findall("SkillSet")
         if sets:
             for i, s in enumerate(sets):
-                skill_sets.append((s.get("title") or "", _skills(s)))
+                skill_sets.append((clean_title(s.get("title")), _skills(s)))
                 if s.get("id") == skills_el.get("activeSkillSet"):
                     active_skill = i
         else:
@@ -137,8 +152,9 @@ def parse_pob(xml_text: str) -> dict:
         for ie in items_el.findall("Item"):
             try:
                 it = eng.parse_pob_item(ie.text or "")
-                items[ie.get("id")] = {"name": it.name or it.base, "base": it.base, "rarity": it.rarity,
-                                       "class": it.item_class}
+                st = {k: round(v, 1) for k, v in eng.scored_stats(it).items() if v}
+                items[ie.get("id")] = {"name": it.name or it.base, "base": eng._TIER_PREFIX.sub("", it.base).strip()
+                                       if it.base else "", "rarity": it.rarity, "class": it.item_class, "stats": st}
             except Exception:
                 continue
         sets = items_el.findall("ItemSet") or [items_el]
@@ -148,7 +164,7 @@ def parse_pob(xml_text: str) -> dict:
                 iid = sl.get("itemId")
                 if iid and iid != "0" and iid in items:
                     slots[sl.get("name")] = items[iid]
-            item_sets.append((s.get("title") or "", slots))
+            item_sets.append((clean_title(s.get("title")), slots))
             if s.get("id") == items_el.get("activeItemSet"):
                 active_items = i
     # passive tree specs
@@ -158,7 +174,7 @@ def parse_pob(xml_text: str) -> dict:
     if tree_el is not None:
         for i, sp in enumerate(tree_el.findall("Spec")):
             nodes = [n for n in (sp.get("nodes") or "").split(",") if n.strip()]
-            specs.append((sp.get("title") or "", len(nodes)))
+            specs.append((clean_title(sp.get("title")), len(nodes)))
             if str(i + 1) == (tree_el.get("activeSpec") or "1"):
                 active_spec = i
     n = max(len(skill_sets), len(item_sets), len(specs), 1)
@@ -477,3 +493,158 @@ def summary(guide: dict) -> str:
     st = guide.get("stages") or []
     bits = [guide.get("ascendancy") or guide.get("class") or "", f"{len(st)} stage{'s' if len(st) != 1 else ''}"]
     return " · ".join(b for b in bits if b)
+
+
+# ---------------------------------------------------------------- the plan, used elsewhere
+def _later_stages(guide: dict, level: int, pick=None):
+    """The stage you're on and the ones after it, in order."""
+    st = guide.get("stages") or []
+    si, _stage = current_stage(guide, level, pick)
+    return list(enumerate(st))[si or 0:]
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", " ", (s or "").strip().lower())
+
+
+def item_needs(plan: dict, build, item, level: int | None = None) -> list:
+    """What your Build Plan says about a copied item: ['Your plan uses this: Helmet, “Act 4” stage', ...].
+    Uniques match by name (this stage or a later one), rares and normals by the exact base the guide's
+    item in that slot uses. Empty when there's no plan or no match."""
+    if not plan or not item:
+        return []
+    level = int(level or getattr(build, "level", 1) or 1)
+    _gi, guide = current_guide(plan, level)
+    if not guide:
+        return []
+    worn = getattr(build, "slots", {}) or {}
+    rarity = (item.rarity or "").lower()
+    name, base = _norm(item.name), _norm(eng._TIER_PREFIX.sub("", item.base or "").strip())
+    out, seen = [], set()
+    stages = _later_stages(guide, level, plan.get("stage_pick"))
+    for si, stage in stages:
+        when = "for now" if si == stages[0][0] else f"from the “{stage.get('title') or 'later'}” stage"
+        for slot, it in (stage.get("items") or {}).items():
+            if slot.startswith(("Flask", "Charm")) or slot in seen:
+                continue
+            g_rar = (it.get("rarity") or "").lower()
+            cur = worn.get(slot)
+            if rarity == "unique" and g_rar == "unique" and name and _norm(it.get("name")) == name:
+                if cur is not None and _norm(cur.name) == name:
+                    continue                                       # you already wear it
+                seen.add(slot)
+                out.append(f"Your plan uses this unique: {slot}, {when}")
+            elif rarity in ("rare", "magic", "normal") and g_rar != "unique" and base and \
+                    _norm(it.get("base")) == base:
+                seen.add(slot)
+                out.append(f"Same base your plan uses for {slot} ({when})")
+        if len(out) >= 2:
+            break
+    return out[:2]
+
+
+def gem_needs(plan: dict, build, kind: str, gem_level: int, level: int | None = None) -> list:
+    """Skills your plan wants (this stage, then the next) that an Uncut gem of this kind and level can become
+    and that you don't have yet. kind: 'skill' | 'spirit' | 'support'."""
+    if not plan:
+        return []
+    level = int(level or getattr(build, "level", 1) or 1)
+    _gi, guide = current_guide(plan, level)
+    if not guide:
+        return []
+    mine = set((getattr(build, "gems", {}) or {}).get("skills", []))
+    out = []
+    for _si, stage in _later_stages(guide, level, plan.get("stage_pick"))[:2]:
+        for grp in stage.get("skills", []):
+            for g in grp["gems"]:
+                gk = g["kind"] if g["kind"] in ("skill", "spirit", "support") else "skill"
+                if gk != kind or g["name"] in mine or g["name"] in out:
+                    continue
+                if gem_tier(g["name"]) <= int(gem_level):
+                    out.append(g["name"])
+    return out[:4]
+
+
+def guide_weights(plan: dict, level: int) -> dict:
+    """Stat weights from the gear your guide wears at this stage: a stat on 2+ of its items counts as a
+    priority (1.0), on one item as a nice-to-have (0.6). Only stats the item scorer knows. Empty without a
+    plan or for guides saved before 1.20 (no stats stored)."""
+    if not plan:
+        return {}
+    _gi, guide = current_guide(plan, level)
+    if not guide:
+        return {}
+    _si, stage = current_stage(guide, level, plan.get("stage_pick"))
+    seen = {}
+    for slot, it in ((stage or {}).get("items") or {}).items():
+        if slot.startswith(("Flask", "Charm")):
+            continue
+        for k in (it.get("stats") or {}):
+            if k in eng.STATS:
+                seen[k] = seen.get(k, 0) + 1
+    return {k: (1.0 if n >= 2 else 0.6) for k, n in seen.items()}
+
+
+def level_news(plan: dict, build, owned: dict, old: int, new: int) -> list:
+    """What changed in your plan going from level old to new: the guide you follow, its stage, and steps
+    that are new at this level. Short lines for a toast; empty if nothing changed."""
+    if not plan or not plan.get("guides") or new <= old:
+        return []
+    out = []
+    go, gold = current_guide(plan, old)
+    gn, gnew = current_guide(plan, new)
+    if gn != go and gnew:
+        out.append(f"Level {new}: switch to guide {gn + 1}, {gnew.get('title', '')}")
+    elif gnew:
+        so, _ = current_stage(gnew, old, plan.get("stage_pick"))
+        sn, stn = current_stage(gnew, new, plan.get("stage_pick"))
+        if sn != so and stn:
+            out.append(f"Level {new}: your guide's next stage, “{stn.get('title', '')}”")
+    try:
+        before = {s["id"] for s in all_steps(plan, build, owned, old)["now"]}
+        for s in all_steps(plan, build, owned, new)["now"]:
+            if s["id"] not in before and s.get("kind") in ("do", "find"):
+                out.append(s["text"])
+    except Exception:
+        pass
+    return out[:3]
+
+
+def filter_wants(plan: dict, build, owned: dict, level: int | None = None) -> dict:
+    """What the loot filter should highlight for your plan: {'uniques': [base types of uniques you still
+    need], 'bases': [base types of the guide's rares you don't wear], 'gems': {'skill': min level, ...}}."""
+    out = {"uniques": [], "bases": [], "gems": {}}
+    if not plan:
+        return out
+    level = int(level or getattr(build, "level", 1) or 1)
+    _gi, guide = current_guide(plan, level)
+    if not guide:
+        return out
+    worn = getattr(build, "slots", {}) or {}
+    worn_bases = {_norm(eng._TIER_PREFIX.sub("", it.base or "").strip()) for it in worn.values()}
+    worn_names = {_norm(it.name) for it in worn.values()}
+    for _si, stage in _later_stages(guide, level, plan.get("stage_pick"))[:2]:
+        for slot, it in (stage.get("items") or {}).items():
+            if slot.startswith(("Flask", "Charm")) or not it.get("base"):
+                continue
+            if (it.get("rarity") or "").lower() == "unique":
+                if _norm(it.get("name")) not in worn_names and it["base"] not in out["uniques"]:
+                    out["uniques"].append(it["base"])
+            elif _norm(it["base"]) not in worn_bases and it["base"] not in out["bases"]:
+                out["bases"].append(it["base"])
+    try:
+        res = all_steps(plan, build, owned, level)
+        for s in res["now"] + res["coming"]:
+            m = re.match(r"(?:cut|find|wait|later):(.+)$", s["id"])
+            if not m:
+                continue
+            name, kind = resolve_gem(m.group(1))
+            kind = kind if kind in ("skill", "spirit") else "skill"
+            t = max(gem_tier(name), owned_mod.GEM_ROWS[kind][1])
+            if s["id"].startswith("cut:"):
+                continue                                 # you already own one that makes it
+            if t and (kind not in out["gems"] or t < out["gems"][kind]):
+                out["gems"][kind] = t
+    except Exception:
+        pass
+    return out

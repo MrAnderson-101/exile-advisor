@@ -198,8 +198,34 @@ def my_defence_types(build) -> list[str]:
     return found
 
 
+def plan_rules(wants: dict, theme="Exile Magenta", sounds=True) -> list:
+    """Rules that make what your Build Plan is waiting for stand out: the uniques its guide wears (by base
+    type: filters can't match a unique's name), rares on the guide's bases, and uncut gems of the level its
+    next skills need. PoE2 only. Uncut gems: their ItemLevel is the gem level."""
+    if not wants or GAME != "poe2":
+        return []
+    q = lambda xs: " ".join(f'"{x}"' for x in xs)  # noqa: E731
+    out = []
+    if wants.get("uniques"):
+        out += ["# PLAN: uniques your guide wears (same base type; check the name when it drops)", "Show",
+                "\tRarity Unique", f"\tBaseType {q(wants['uniques'])}"]
+        out += _style(0, theme, 45, sounds, 1, 0, "Star") + [""]
+    if wants.get("bases"):
+        out += ["# PLAN: rares on the bases your guide uses", "Show", "\tRarity Rare",
+                f"\tBaseType {q(wants['bases'])}"]
+        out += _style(1, theme, 42, sounds, 2, 1, "Diamond", temp=True) + [""]
+    for kind, lvl in sorted((wants.get("gems") or {}).items()):
+        if kind not in ("skill", "spirit") or int(lvl) <= {"skill": 1, "spirit": 4}[kind]:
+            continue                  # the lowest level drops everywhere; the base filter already shows those
+        name = "Uncut Skill Gem" if kind == "skill" else "Uncut Spirit Gem"
+        out += [f"# PLAN: {name}s of level {lvl}+ (your plan's next skill needs one)", "Show",
+                f'\tBaseType "{name}"', f"\tItemLevel >= {int(lvl)}"]
+        out += _style(1, theme, 42, sounds, 2, 1, "Triangle", temp=True) + [""]
+    return out
+
+
 def build_rules(build, profile: dict, theme="Exile Magenta", sounds=True, hide_offbuild=True,
-                use_unid_tier=True) -> str:
+                use_unid_tier=True, plan_wants=None) -> str:
     q = lambda xs: " ".join(f'"{x}"' for x in xs)  # noqa: E731
     if GAME == "poe1":
         use_unid_tier = False         # UnidentifiedItemTier is PoE2-only: PoE1 would refuse the whole filter
@@ -216,6 +242,7 @@ def build_rules(build, profile: dict, theme="Exile Magenta", sounds=True, hide_o
            f"# {profile.get('style', '')} | {profile.get('element', '')} | defence: {', '.join(deftypes) or '?'}",
            f"# Theme: {theme}. These sit above the base filter, so they win.",
            "#" + "=" * 76, ""]
+    out += plan_rules(plan_wants, theme, sounds)
 
     # Tier 1: rares on your exact bases, high unidentified tier
     if bases and use_unid_tier:

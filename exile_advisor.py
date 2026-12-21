@@ -95,7 +95,7 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.18.0-beta"
+VERSION = "1.20.0-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
@@ -303,6 +303,10 @@ _PALETTE_MAP = {"bg": "BG", "bg2": "BG2", "bg3": "BG3", "field": "FIELD", "trim"
                 "title": "TITLE_COL", "title_glow": "TITLE_GLOW", "hover": "HOVER"}
 
 
+RAIN_COLS = ()          # the theme's falling-code colours (the spoon and the banner); empty = the accent
+THEME_BANNER = "example"   # "example" = the default battle art
+
+
 def apply_palette(pal: dict):
     """Switch every themeable colour. Windows built after this use the new colours."""
     g = globals()
@@ -311,6 +315,8 @@ def apply_palette(pal: dict):
             g[name] = pal[k]
     g["FG"] = g["TEXT"]
     COLORS["INFO"] = g["GOLD"]
+    g["RAIN_COLS"] = tuple(c for c in (pal.get("rain") or g["MAGENTA"], pal.get("rain2")) if c)
+    g["THEME_BANNER"] = pal.get("banner", "example")
 
 
 def pick_fonts(root):
@@ -341,8 +347,12 @@ def separator(parent, padx=12, pady=(8, 4)):
 ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 # One look per game: PoE2 = bronze with a blood-red stain on the skulls and corners, PoE1 = steel-blue with
 # silver. 'bronze' is the original frame (Settings → Classic bronze frame).
-FRAME_STYLES = ("poe2", "poe1", "bronze")
+FRAME_STYLES = ("poe2", "poe1", "bronze", "fuzz", "synthwave", "toxic", "obsidian", "oilslick")
 FRAME_DIR = os.path.join(ASSET_DIR, "frames", "poe2")
+EXAMPLE_BG = os.path.join(ASSET_DIR, "backgrounds", "default_battle.png")   # the default banner (see NOTICES)
+RUINS_BG = os.path.join(ASSET_DIR, "backgrounds", "example_ruins.png")      # original art, made by tools/
+BG_CHOICES = {"theme": "Theme's default (battle art; falling code for Fuzz)", "example": "Sorcerer battle", "ruins": "Ruins at dusk",
+              "matrix": "Falling code (animated)", "mine": "My own picture…", "none": "None"}
 
 
 def set_frame_style(style):
@@ -651,6 +661,9 @@ class Overlay:
         if v.summary:
             tk.Label(b, text=v.summary, fg=TEXT, bg=BG, font=(F, 10, "italic"), wraplength=px(380),
                      justify="center").pack(padx=12, pady=(2, 0))
+        for pn in getattr(v, "plan_needs", None) or []:
+            tk.Label(b, text="📜 " + pn, fg=TITLE_COL, bg=BG, font=(F, 10, "bold"), wraplength=px(380),
+                     justify="center").pack(padx=12, pady=(4, 0))
         tag_badge(b, v, px(300))
         if v.potential:
             tk.Label(b, text="✦ " + v.potential, fg=MAGENTA_SOFT, bg=BG, font=(F, 9, "bold"), wraplength=px(380),
@@ -1904,36 +1917,71 @@ class MatrixRain:
     PLAIN = "0123456789ABCDEFZ:.=*+-<>¦|"
     SHADES, TRAIL, TICK = 5, 18, 55
 
-    def __init__(self, canvas, box, accent=None, above="", on_stop=None):
+    def __init__(self, canvas, box, accent=None, above="", on_stop=None, accent2=None, click_stops=True,
+                 on_top="", pause_when=None, calm=False):
         self.c, self.box, self.above, self.on_stop = canvas, box, above, on_stop
+        # calm: for the short Home banner. Every other column, slower, shorter trails and gaps between
+        # streams, so it reads as falling code and not a wall of characters.
+        self.calm = calm
+        if calm:
+            self.TRAIL, self.TICK = 8, 95
+        self.on_top = on_top            # items tagged this stay in front of the code (the banner's name)
+        self.pause_when = pause_when    # a function: True = don't draw this tick (say, the window is hidden)
         accent = accent if (accent or "").startswith("#") and len(accent) == 7 else "#7cff3c"
+        ok2 = (accent2 or "").startswith("#") and len(accent2) == 7
         have = set(tkfont.families(canvas))
         jp = next((f for f in ("MS Gothic", "Yu Gothic", "Meiryo", "Noto Sans CJK JP", "IPAGothic") if f in have), None)
         self.font = (jp or MONO, 12, "bold")
         self.chars = self.KANA + "0123456789" if jp else self.PLAIN
         self.head = _blend(accent, "#ffffff", 0.75)                       # the bright leading character
         self.shades = [_blend(accent, "#000000", i / (self.SHADES + 0.5)) for i in range(self.SHADES)]
+        # a theme with two code colours (Toxic): some streams in the second one
+        self.heads2 = _blend(accent2, "#ffffff", 0.75) if ok2 else self.head
+        self.shades2 = [_blend(accent2, "#000000", i / (self.SHADES + 0.5)) for i in range(self.SHADES)] \
+            if ok2 else self.shades
         x0, y0, x1, y1 = box
         self.h = max(50, y1 - y0)
         canvas.create_rectangle(x0, y0, x1, y1, fill="#000000", outline="", tags="rain")
         f = tkfont.Font(family=self.font[0], size=12, weight="bold")
         self.cw, self.ch = max(8, f.measure("ﾊ" if jp else "W")), max(10, f.metrics("linespace"))
         self.cols = []
-        for i in range(max(1, (x1 - x0) // self.cw)):
-            self.cols.append({"x": x0 + i * self.cw + self.cw // 2, "row": -random.randint(0, self.h // self.ch),
-                              "speed": random.choice((1, 1, 1, 2)), "wait": 0, "items": []})
-        canvas.tag_bind("rain", "<ButtonRelease-1>", lambda e: self.stop())
+        gap = 2 if calm else 1
+        rows0 = self.h // self.ch
+        for i in range(max(1, (x1 - x0) // (self.cw * gap))):
+            two = ok2 and random.random() < 0.4
+            start = -random.randint(0, rows0 * 3) if calm else -random.randint(0, rows0)
+            self.cols.append({"x": x0 + i * self.cw * gap + self.cw // 2, "row": start,
+                              "speed": self._speed(), "wait": 0, "items": [],
+                              "head": self.heads2 if two else self.head,
+                              "shades": self.shades2 if two else self.shades})
+        if click_stops:
+            canvas.tag_bind("rain", "<ButtonRelease-1>", lambda e: self.stop())
         self.alive = True
         self.settle()
         self._job = canvas.after(self.TICK, self._step)
 
+    def _speed(self):
+        return random.choice((2, 2, 3)) if self.calm else random.choice((1, 1, 1, 2))
+
     def settle(self):
-        """Put the code just above the background, under the frame art."""
+        """Put the code just above the background, under the frame art (and under `on_top`)."""
         if self.above and self.c.find_withtag(self.above):
             self.c.tag_raise("rain", self.above)
+        if self.on_top and self.c.find_withtag(self.on_top):
+            self.c.tag_raise(self.on_top)
 
     def _step(self):
         self._job = None
+        try:
+            if not self.c.winfo_exists():
+                self.alive = False
+                return
+            if self.pause_when and self.pause_when():
+                self._job = self.c.after(400, self._step)
+                return
+        except tk.TclError:
+            self.alive = False
+            return
         y0 = self.box[1]
         rows = self.h // self.ch
         for col in self.cols:
@@ -1944,27 +1992,28 @@ class MatrixRain:
             col["row"] += 1
             items = col["items"]
             if items and items[-1]:
-                self.c.itemconfigure(items[-1], fill=self.shades[0])
+                self.c.itemconfigure(items[-1], fill=col["shades"][0])
             if 0 <= col["row"] < rows:
                 items.append(self.c.create_text(col["x"], y0 + col["row"] * self.ch, text=random.choice(self.chars),
-                                                fill=self.head, font=self.font, anchor="n", tags="rain"))
+                                                fill=col["head"], font=self.font, anchor="n", tags="rain"))
             else:
                 items.append(None)                                        # head is off the bottom
             step = max(1, self.TRAIL // self.SHADES)
             for k in range(1, self.SHADES):                               # older characters get darker
                 i = len(items) - 1 - k * step
                 if 0 <= i < len(items) and items[i]:
-                    self.c.itemconfigure(items[i], fill=self.shades[k])
+                    self.c.itemconfigure(items[i], fill=col["shades"][k])
             while len(items) > self.TRAIL:
                 old = items.pop(0)
                 if old:
                     self.c.delete(old)
-            if random.random() < 0.08 and len(items) > 2:                # a character flickers
+            if random.random() < (0.03 if self.calm else 0.08) and len(items) > 2:   # a character flickers
                 pick = items[random.randrange(len(items) - 1)]
                 if pick:
                     self.c.itemconfigure(pick, text=random.choice(self.chars))
             if col["row"] >= rows and not any(items):                    # trail gone: start again at the top
-                col.update(row=-random.randint(0, rows // 2), speed=random.choice((1, 1, 1, 2)), items=[])
+                col.update(row=-random.randint(rows, rows * 4) if self.calm else -random.randint(0, rows // 2),
+                           speed=self._speed(), items=[])
         self.settle()
         self._job = self.c.after(self.TICK, self._step)
 
@@ -2135,7 +2184,8 @@ class MainFrame:
         if not box:
             return
         self.c.itemconfigure(self.win, state="hidden")                     # tabs out of the way
-        self._rain = MatrixRain(self.c, box, MAGENTA, above="body",
+        rc = RAIN_COLS or (MAGENTA,)
+        self._rain = MatrixRain(self.c, box, rc[0], above="body", accent2=rc[1] if len(rc) > 1 else None,
                                 on_stop=lambda: self.c.itemconfigure(self.win, state="normal"))
 
     def _draw(self):
@@ -2236,7 +2286,22 @@ class App:
                                                          "equip_hotkey": "ctrl+alt+c"})
         split_game_settings(self.settings, "poe2")       # moves old single-game settings into PoE2's place
         game = choose_game(self.settings)
-        set_game(game, "bronze" if self.settings.get("classic_frame") else None)
+        if self.settings.get("theme") in th.RENAMED:
+            self.settings["theme"] = th.RENAMED[self.settings["theme"]]
+        if not self.settings.get("theme_reset_120"):
+            # 1.20: everyone starts this version on Grim Iron, the default, with the new banner. After this
+            # the theme you pick is remembered as before.
+            self.settings["theme_reset_120"] = True
+            self.settings["theme"] = th.DEFAULT
+            self.settings["background"] = "theme"
+        if not self.settings.get("bg_wheel_fixed"):
+            # 1.20 test builds let the mouse wheel flip the Background picture dropdown while scrolling
+            # Settings; "ruins" only existed in those builds, so put it back to the theme's own once.
+            self.settings["bg_wheel_fixed"] = True
+            if self.settings.get("background") == "ruins":
+                self.settings["background"] = "theme"
+        _tf = th.frame_of(th.all_themes(APP_DIR).get(self.settings.get("theme", th.DEFAULT), {}))
+        set_game(game, _tf or ("bronze" if self.settings.get("classic_frame") else None))
         split_game_settings(self.settings, GAME)
         self.settings["last_game"] = GAME
         cur, chars = self.settings.get("current_char"), self.settings.get("characters") or {}
@@ -2261,6 +2326,8 @@ class App:
         self.quickmenu = QuickMenu(self)
         self.card = Card(root, self.settings, self._save_settings)
         self.notice = Notice(root)
+        self._started_at = time.time()
+        guide.GUIDE_WEIGHTS_ON = bool(self.settings.get("guide_weights", True))
         self.sweep = owned_mod.Sweep()
         self._waiting_card = None      # an explainer held back while you were in a combat area
         self._area_noted = set()       # areas whose notes card was shown this session
@@ -2414,6 +2481,7 @@ class App:
                 self._seen_character(ev[1], ev[2])
                 self.char_name = ev[1]
                 self.session.on_level(ev[3])
+                self._plan_level_check(ev[3])
             elif kind == "death":
                 if self.char_name and ev[1] != self.char_name:
                     continue           # a party member, not you
@@ -2433,6 +2501,7 @@ class App:
             self.dashboard.best.clear()          # new area: fresh vendor / drop sweep
         self.area = area
         self.session.on_area(area)
+        self._draw_banner()
         self.goals.zone_text = self._zone_text()
         self.goals.refresh(self.build)
         if self.sweep.on and not auto.is_safe_area(area):
@@ -2459,6 +2528,27 @@ class App:
         if cards and time.time() - last > 15 * 60:
             self._boss_shown[area] = time.time()
             self.show_boss_card(cards[0])
+
+    def _plan_level_check(self, new):
+        """You levelled up: if your Build Plan changes at this level (next stage, guide switch, a new step),
+        say so in a slim fading note (never a card: you're probably mid-fight). Click it for the plan."""
+        try:
+            new = int(new)
+        except (TypeError, ValueError):
+            return
+        old = getattr(self, "_plan_level_seen", None)
+        self._plan_level_seen = new
+        if old is None or new <= old or GAME != "poe2" or not self.settings.get("level_toasts", True) \
+                or self.build is None or not getattr(self.build, "plan", None):
+            return
+        try:
+            news = plan_mod.level_news(self.build.plan, self.build, owned_mod.ensure(self.build), old, new)
+        except Exception:
+            return
+        if news:
+            more = f"  (+{len(news) - 1} more)" if len(news) > 1 else ""
+            self.notice.show(news[0] + more, on_click=lambda: self._open_tab("plan_tab"), secs=8)
+            self._refresh_plan_view()
 
     def _bonuses_done(self):
         """Permanent bonuses you've ticked on Look it up, kept per character."""
@@ -2587,7 +2677,7 @@ class App:
         host = self.shell.inner
         nb = ttk.Notebook(host)
         self.nb = nb
-        stf = ttk.Frame(nb, padding=10)        # Settings tab: hotkeys, opacity, positions
+        stf = self._scroll_tab(nb, 10)          # Settings: hotkeys, opacity, positions
         ttk.Label(stf, text="You don't need to change anything here. It's for tweaking hotkeys and how the "
                             "overlays look.", style="Dim.TLabel").pack(anchor="w", pady=(0, 8))
         top = ttk.Frame(stf, padding=6)
@@ -2648,8 +2738,8 @@ class App:
         self.root.after(0, _status_changed)
 
         # --- Home tab: everything a new player needs, nothing to fill in
-        sh = ttk.Frame(nb, padding=14)
-        nb.add(sh, text="★ Home")
+        sh = self._scroll_tab(nb, 14)
+        nb.add(sh._host, text="★ Home")
         self.update_bar = ttk.Frame(sh)
         self.update_text = tk.StringVar()
         ttk.Label(self.update_bar, textvariable=self.update_text, style="Gold.TLabel").pack(side="left")
@@ -2657,6 +2747,12 @@ class App:
         ttk.Button(self.update_bar, text="What's new",
                    command=lambda: webbrowser.open((self._update_ready() or {}).get("url") or upd.RELEASES_PAGE)
                    ).pack(side="left")
+        # banner picture (Settings → Background): the example art, your own picture, or none
+        self.banner = tk.Canvas(sh, height=px(150), bg=BG, highlightthickness=1, highlightbackground=BRONZE_DIM, bd=0)
+        self.banner.bind("<Configure>", lambda e: self._draw_banner())
+        self.banner.bind("<Map>", lambda e: self._draw_banner())       # first show (Configure can come before it)
+        if self._bg_pick() != "none":
+            self.banner.pack(fill="x", pady=(0, px(10)))
         # cards: your character (with ✔/⚠ marks) and the keys, then what to do next
         cards = ttk.Frame(sh)
         cards.pack(fill="x")
@@ -2740,8 +2836,8 @@ class App:
         ttk.Button(orow, text="Go back to automatic", command=self._auto_profile).pack(side="left", padx=8)
 
         # --- My gear tab: the gear list first; everything else tucked under Advanced
-        bt = ttk.Frame(nb, padding=8)
-        nb.add(bt, text="My gear")
+        bt = self._scroll_tab(nb, 8)
+        nb.add(bt._host, text="My gear")
         crow = ttk.Frame(bt); crow.pack(fill="x", pady=(0, 6))
         ttk.Label(crow, text="Character:").pack(side="left")
         self.char_var = tk.StringVar()
@@ -2852,8 +2948,8 @@ class App:
         self.weights_txt.pack(side="left", fill="both", expand=True)
 
         # --- Loot filter tab
-        ft = ttk.Frame(nb, padding=10)
-        nb.add(ft, text="Loot filter")
+        ft = self._scroll_tab(nb, 10)
+        nb.add(ft._host, text="Loot filter")
         ttk.Label(ft, text="Your build's loot filter", style="Gold.TLabel").pack(anchor="w")
         ttk.Label(ft, text="NeverSink's filter (the most popular one) as the base, with your build's gear lit up on top. "
                            "One button does it all.", style="Dim.TLabel").pack(anchor="w", pady=(0, 8))
@@ -2889,9 +2985,13 @@ class App:
         self.f_sounds = tk.BooleanVar(value=self.settings.get("f_sounds", True))
         self.f_hide = tk.BooleanVar(value=self.settings.get("f_hide", True))
         self.unid_var = tk.BooleanVar(value=self.settings.get("use_unid_tier", True))
-        for txt, var in (("Play sounds for my build's drops", self.f_sounds),
-                         ("Hide white/blue gear my build can't use (rares and uniques always show)", self.f_hide),
-                         ("Extra-loud chase tier for top-tier rares on my bases", self.unid_var)):
+        self.f_plan = tk.BooleanVar(value=self.settings.get("f_plan", True))
+        rows = [("Play sounds for my build's drops", self.f_sounds),
+                ("Hide white/blue gear my build can't use (rares and uniques always show)", self.f_hide),
+                ("Extra-loud chase tier for top-tier rares on my bases", self.unid_var)]
+        if GAME == "poe2":
+            rows.append(("Highlight what my Build Plan needs (its uniques, bases and uncut gem levels)", self.f_plan))
+        for txt, var in rows:
             ttk.Checkbutton(opts, text=txt, variable=var, command=self._filter_opts_changed).pack(anchor="w")
         br = ttk.Frame(ft); br.pack(fill="x", pady=10)
         ttk.Button(br, text="Write my loot filter", command=self._one_click_filter).pack(side="left")
@@ -2948,8 +3048,8 @@ class App:
         self._build_cosmetics_tab(nb)
 
         # --- Build basics tab
-        bb = ttk.Frame(nb, padding=8)
-        nb.add(bb, text="Tips")
+        bb = self._scroll_tab(nb, 8)
+        nb.add(bb._host, text="Tips")
         self.basics_txt = tk.Text(bb, wrap="word", height=20)
         style_text(self.basics_txt)
         self.basics_txt.configure(padx=12, pady=10)
@@ -3007,6 +3107,15 @@ class App:
         le.pack(side="left", padx=4)
         le.bind("<FocusOut>", lambda e: (self.settings.__setitem__("trade_league", self.league_var.get().strip()),
                                          self._save_settings()))
+        bgf = ttk.Frame(stf, padding=6); bgf.pack(fill="x")
+        ttk.Label(bgf, text="Background picture (Home banner):").pack(side="left")
+        self.bg_var = tk.StringVar(value=BG_CHOICES.get(self.settings.get("background", "theme"), BG_CHOICES["theme"]))
+        bcb = ttk.Combobox(bgf, textvariable=self.bg_var, values=list(BG_CHOICES.values()), state="readonly", width=46)
+        bcb.pack(side="left", padx=4)
+        bcb.bind("<<ComboboxSelected>>", lambda e: self._set_background(
+            next(k for k, v in BG_CHOICES.items() if v == self.bg_var.get())))
+        ttk.Label(bgf, text="Your own picture stays on your PC (a GGG wallpaper is fine for personal use; it isn't "
+                            "shipped with the tool).", foreground=DIM).pack(side="left", padx=6)
         vf = ttk.Frame(stf, padding=6); vf.pack(fill="x")
         ttk.Label(vf, text="Value alerts:").pack(side="left")
         self.strict_var = tk.StringVar(value=self.settings.get("value_strictness", "Normal"))
@@ -3020,6 +3129,16 @@ class App:
         ttk.Checkbutton(vf, text="Chime on a valuable find", variable=self.chime_var,
                         command=lambda: (self.settings.__setitem__("value_chime", self.chime_var.get()),
                                          self._save_settings())).pack(side="left")
+        pf = ttk.Frame(stf, padding=6); pf.pack(fill="x")
+        ttk.Label(pf, text="Build Plan (PoE2):").pack(side="left")
+        self.plan_opt_vars = {}
+        for key, label in (("plan_hints", "“Your plan needs this” on items and gems"),
+                           ("level_toasts", "A note when my plan changes as I level"),
+                           ("guide_weights", "Lean item scores toward my guide's gear")):
+            var = tk.BooleanVar(value=self.settings.get(key, True))
+            self.plan_opt_vars[key] = var
+            ttk.Checkbutton(pf, text=label, variable=var,
+                            command=lambda k=key, v=var: self._set_plan_option(k, v.get())).pack(side="left", padx=4)
         gf = ttk.Frame(stf, padding=6); gf.pack(fill="x")
         self.feeds_var = tk.BooleanVar(value=self.settings.get("ggg_feeds", True))
         ttk.Checkbutton(gf, text="Prices and castle war from GGG's public feeds (PoE2)", variable=self.feeds_var,
@@ -3037,9 +3156,10 @@ class App:
                                           ("death_hints", "A hint after 3 deaths in one area"),
                                           ("check_updates", "Tell me when a new version is out"),
                                           ("ns_auto_update", "Keep NeverSink's filter up to date"),
-                                          ("x_hides", "The window's ✕ hides it (Exit is in the quick menu)"),
+                                          ("x_hides", "Keep running in the background when I press ✕ (hotkeys keep "
+                                                      "working; Exit is in the quick menu)"),
                                           ("frameless", "Frame art as the window border (untick: classic Windows border)"))):
-            var = tk.BooleanVar(value=self.settings.get(key, True))
+            var = tk.BooleanVar(value=self.settings.get(key, key != "x_hides"))
             ttk.Checkbutton(ex4, text=label, variable=var,
                             command=lambda k=key, v=var: (self.settings.__setitem__(k, v.get()),
                                                           self._save_settings(),
@@ -3056,11 +3176,11 @@ class App:
         ttk.Button(ex3, text="Reset everything…", command=self._reset_all).pack(side="right")
         self._theme_ui(stf)
         ttk.Label(stf, text=f"Exile Advisor {VERSION}", style="Dim.TLabel").pack(anchor="e", pady=(10, 0))
-        nb.add(stf, text="Settings")
+        nb.add(stf._host, text="Settings")
 
         # --- How to tab
-        ht = ttk.Frame(nb, padding=8)
-        nb.add(ht, text="How to")
+        ht = self._scroll_tab(nb, 8)
+        nb.add(ht._host, text="How to")
         help_txt = tk.Text(ht, wrap="word", height=20)
         style_text(help_txt)
         help_txt.configure(padx=10, pady=8)
@@ -3075,6 +3195,190 @@ class App:
         add_scrollbar(help_txt)
 
     # ---------------- actions
+    # ---------------- background picture
+    def _bg_pick(self):
+        """The banner to show: your pick in Settings, or (the default) the theme's own."""
+        pick = self.settings.get("background", "theme")
+        return THEME_BANNER if pick == "theme" else pick
+
+    def _banner_source(self):
+        """Path of the picture to show, or '' for none. Your own picture is a copy kept in your data folder."""
+        pick = self._bg_pick()
+        if pick == "none":
+            return ""
+        if pick == "mine":
+            for n in ("background.png", "background.gif"):
+                if os.path.isfile(os.path.join(APP_DIR, n)):
+                    return os.path.join(APP_DIR, n)
+        if pick == "ruins" and os.path.isfile(RUINS_BG):
+            return RUINS_BG
+        return EXAMPLE_BG if os.path.isfile(EXAMPLE_BG) else ""
+
+    HINT_SECS = 30
+
+    def _hint_showing(self):
+        """True during the first HINT_SECS seconds the banner is on screen this run; then it clears itself."""
+        until = getattr(self, "_hint_until", None)
+        if until is None:
+            self._hint_until = until = time.time() + self.HINT_SECS
+            self.root.after(self.HINT_SECS * 1000 + 200, self._hint_off)
+        return time.time() < until
+
+    def _hint_off(self):
+        cv = getattr(self, "banner", None)
+        try:
+            if cv is not None and cv.winfo_exists():
+                cv.delete("hint")
+        except tk.TclError:
+            pass
+
+    def _draw_banner(self):
+        cv = getattr(self, "banner", None)
+        if cv is None or not cv.winfo_exists() or cv.winfo_width() <= 1:
+            return
+        bd = int(cv.cget("highlightthickness") or 0)
+        w, h = max(1, cv.winfo_width() - 2 * bd), max(1, cv.winfo_height() - 2 * bd)
+        path = self._banner_source()
+        if self._bg_pick() == "matrix" and getattr(self, "_rain_on", None) == (cv, w, h):
+            for it in cv.find_all():                      # keep the falling code, redraw only the labels
+                if "rain" not in cv.gettags(it):
+                    cv.delete(it)
+        else:
+            cv.delete("all")
+        if self._bg_pick() == "matrix":
+            self._banner_rain(cv, bd, w, h)
+            path = ""
+        else:
+            self._stop_banner_rain()
+        if not path and self._bg_pick() != "matrix":
+            return
+        try:
+            self._banner_img = self._fit_picture(path, w, h) if path else None
+        except Exception:
+            self._banner_img = None
+        if self._banner_img is not None:
+            cv.create_image(bd + w // 2, bd + h // 2, image=self._banner_img, anchor="center")
+        # your character, bottom left, on a dark band so it reads on any picture
+        b = self.build
+        name = self.settings.get("current_char") or (b.name if b and self._gear_count() else "")
+        line = ""
+        if b and (b.char_class or self._gear_count()):
+            line = f"Level {b.level} {b.char_class}".strip()
+        where = self.area or ""
+        x, y = bd + px(14), bd + h - px(22)
+        title = name or "Exile Advisor"
+
+        def shadowed(xx, yy, text, colour, font):
+            for dx, dy in ((2, 2), (1, 1), (-1, 1), (1, -1), (-1, -1)):      # a soft dark halo reads on any picture
+                cv.create_text(xx + dx, yy + dy, text=text, anchor="w", fill="#000000", font=font, tags="label")
+            cv.create_text(xx, yy, text=text, anchor="w", fill=colour, font=font, tags="label")
+        shadowed(x, y, title, GOLD, (F, 15, "bold"))
+        # where to change the picture: small, bottom right, on its own dark backing. Shown for the first
+        # 30 seconds the banner is on screen at each start, until you change the picture in Settings.
+        if self.settings.get("background", "theme") == "theme" and self._hint_showing():
+            hint = "Change this picture: Settings → Background picture"
+            hf = (F, 9, "italic")
+            hw = tkfont.Font(font=hf).measure(hint)
+            hx, hy = bd + w - px(10), bd + h - px(9)
+            cv.create_rectangle(hx - hw - px(8), hy - px(17), hx + px(4), hy + px(2), fill="#000000", outline="",
+                                stipple="gray50", tags=("label", "hint"))
+            for dx, dy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+                cv.create_text(hx + dx, hy + dy, text=hint, anchor="se", fill="#000000", font=hf,
+                               tags=("label", "hint"))
+            cv.create_text(hx, hy, text=hint, anchor="se", fill=TEXT, font=hf, tags=("label", "hint"))
+        sub = "   ·   ".join(t for t in (line, where) if t)
+        if sub:
+            tx = x + tkfont.Font(font=(F, 15, "bold")).measure(title) + px(14)
+            shadowed(tx, y + 1, sub, TEXT, (F, 10))
+        cv.tag_raise("label")
+
+    def _stop_banner_rain(self):
+        r = getattr(self, "_banner_matrix", None)
+        if r is not None:
+            r.on_stop = None
+            r.stop()
+        self._banner_matrix = None
+        self._rain_on = None
+
+    def _banner_rain(self, cv, bd, w, h):
+        """Falling code behind your character's name: the very same code as the spoon (same characters, font,
+        size and fading trails), in the theme's code colours. It pauses while the window is hidden."""
+        r = getattr(self, "_banner_matrix", None)
+        if r is not None and r.alive and getattr(self, "_rain_on", None) == (cv, w, h):
+            return                                   # already falling: a refresh doesn't restart it
+        self._stop_banner_rain()
+        self._rain_on = (cv, w, h)
+        rc = RAIN_COLS or (MAGENTA,)
+        self._banner_matrix = MatrixRain(
+            cv, (bd, bd, bd + w, bd + h), rc[0], accent2=rc[1] if len(rc) > 1 else None, click_stops=False, calm=True,
+            on_top="label", pause_when=lambda: self.root.state() == "withdrawn" or not cv.winfo_ismapped())
+
+    def _fit_picture(self, path, w, h):
+        """The picture cropped (and, with Pillow installed, scaled) to fill w×h. Plain Tk reads PNG and GIF."""
+        try:
+            from PIL import Image, ImageTk
+            im = Image.open(path).convert("RGB")
+            sc = max(w / im.width, h / im.height)
+            if abs(sc - 1) > 0.02:
+                im = im.resize((max(1, int(im.width * sc)), max(1, int(im.height * sc))), Image.LANCZOS)
+            x0, y0 = (im.width - w) // 2, (im.height - h) // 2
+            return ImageTk.PhotoImage(im.crop((x0, y0, x0 + w, y0 + h)))
+        except ImportError:
+            pass
+        src = tk.PhotoImage(file=path)
+        sw, sh_ = src.width(), src.height()
+        k = 1                                                     # shrink big pictures by a whole factor
+        while sw // (k + 1) >= w and sh_ // (k + 1) >= h * 0.97:
+            k += 1
+        if k > 1:
+            src = src.subsample(k)
+            sw, sh_ = src.width(), src.height()
+        cw, ch = min(w, sw), min(h, sh_)
+        x0, y0 = (sw - cw) // 2, (sh_ - ch) // 2
+        out = tk.PhotoImage(width=cw, height=ch)
+        out.tk.call(out, "copy", src, "-from", x0, y0, x0 + cw, y0 + ch, "-to", 0, 0)
+        return out
+
+    def _set_background(self, pick):
+        if pick == "mine":
+            f = filedialog.askopenfilename(title="Pick a picture for the banner",
+                                           filetypes=[("Pictures", "*.png *.gif *.jpg *.jpeg *.webp"), ("All", "*.*")])
+            if not f:
+                self.bg_var.set(BG_CHOICES.get(self.settings.get("background", "theme"), BG_CHOICES["theme"]))
+                return
+            ext = os.path.splitext(f)[1].lower()
+            dest = os.path.join(APP_DIR, "background.png")
+            try:
+                try:
+                    from PIL import Image
+                    Image.open(f).convert("RGB").save(dest)
+                except ImportError:
+                    if ext not in (".png", ".gif"):
+                        messagebox.showinfo("Exile Advisor", "Without the Pillow add-on only PNG and GIF pictures "
+                                            "work. Save it as PNG first, or run: py -m pip install pillow")
+                        self.bg_var.set(BG_CHOICES.get(self.settings.get("background", "theme"), BG_CHOICES["theme"]))
+                        return
+                    import shutil
+                    for n in ("background.png", "background.gif"):
+                        try:
+                            os.remove(os.path.join(APP_DIR, n))
+                        except OSError:
+                            pass
+                    dest = os.path.join(APP_DIR, "background" + ext)
+                    shutil.copyfile(f, dest)
+            except Exception as e:
+                messagebox.showerror("Exile Advisor", f"Couldn't use that picture:\n{e}")
+                return
+        self.settings["background"] = pick
+        self._save_settings()
+        if pick == "none":
+            self.banner.pack_forget()
+        else:
+            if not self.banner.winfo_ismapped():
+                self.banner.pack(fill="x", pady=(0, px(10)), before=self.home_first)
+            self.root.after(50, self._draw_banner)
+        self._flash("Background: " + BG_CHOICES[pick].rstrip("…"))
+
     def _card(self, parent, title):
         """A framed panel with a gold heading, for the Home tab. Put widgets in card.body."""
         outer = tk.Frame(parent, bg=BG2, highlightthickness=1, highlightbackground=BRONZE_DIM, bd=0)
@@ -3345,7 +3649,31 @@ class App:
             self.root._instance_lock.close()
         except Exception:
             pass
-        self.root.destroy()
+        try:
+            self._stop_banner_rain()
+        except Exception:
+            pass
+        try:
+            if self.build is not None:
+                eng.save_build(self.build, BUILD_PATH)
+        except Exception:
+            pass
+        # Leave without tearing the window down. On Windows with Python 3.15's Tcl/Tk 9, destroying the
+        # window ends in Tcl's "Fatal Error: alloc: invalid block" box. Everything is saved by now, and the
+        # system closes the window and frees the memory when the process ends.
+        try:
+            self.root.withdraw()
+        except Exception:
+            pass
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:
+            pass
+        if getattr(self, "_quit_for_tests", None):
+            self._quit_for_tests()
+            return
+        os._exit(0)
 
     def _patch_check(self):
         """Once a day: has NeverSink published a new filter (usually right after a game patch)?"""
@@ -3390,7 +3718,8 @@ class App:
                 self.ns_status.configure(text="NeverSink: updated today")
 
     # ---------------- backup / restore
-    BACKUP_FILES = ("build.json", "settings.json", "cosmetics.json", "flagged_poe2.json")
+    BACKUP_FILES = ("build.json", "settings.json", "cosmetics.json", "flagged_poe2.json", "background.png",
+                    "background.gif")
 
     @staticmethod
     def _is_backup_name(n):
@@ -3619,6 +3948,9 @@ class App:
         self.settings["theme"] = name
         self._save_settings()
         apply_palette(self.themes[name])
+        style = th.frame_of(self.themes[name]) or ("bronze" if self.settings.get("classic_frame") else GAME)
+        if os.path.basename(FRAME_DIR) != style:
+            set_frame_style(style)          # a theme with its own frame art (Fuzz) swaps the frame too, no restart
         self._rebuild_ui()
         self._flash(f"Theme: {name}")
 
@@ -3658,6 +3990,80 @@ class App:
         self._apply_frame_mode()
         self._fit_window()
 
+    def _scroll_tab(self, nb, padding=8):
+        """A tab page that scrolls when its content is taller than the window (mouse wheel or the bar). Build
+        into the frame this returns and add `frame._host` to the notebook. When everything fits there's no
+        bar, and boxes that stretch still fill the page."""
+        host = ttk.Frame(nb)
+        cv = tk.Canvas(host, bg=BG, highlightthickness=0, bd=0)
+        sb = ttk.Scrollbar(host, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=sb.set)
+        cv.pack(side="left", fill="both", expand=True)
+        inner = ttk.Frame(cv, padding=padding)
+        win = cv.create_window((0, 0), window=inner, anchor="nw")
+        inner._host, host._inner = host, inner
+        if not hasattr(self, "_scrollers"):
+            self._scrollers = []
+        self._scrollers = [s_ for s_ in self._scrollers if s_[0].winfo_exists()]
+        self._scrollers.append((host, cv, sb, inner, win))
+
+        def sync(_e=None):
+            try:
+                cw, ch = cv.winfo_width(), cv.winfo_height()
+                if cw <= 1 or ch <= 1:
+                    return
+                rh = inner.winfo_reqheight()
+                cv.itemconfigure(win, width=cw, height=max(ch, rh))
+                cv.configure(scrollregion=(0, 0, cw, max(ch, rh)))
+                need = rh > ch + 2
+                if need and not sb.winfo_ismapped():
+                    sb.pack(side="right", fill="y", before=cv)
+                elif not need and sb.winfo_ismapped():
+                    sb.pack_forget()
+                    cv.yview_moveto(0)
+            except tk.TclError:
+                pass
+        inner.bind("<Configure>", lambda e: cv.after_idle(sync), add="+")
+        cv.bind("<Configure>", sync, add="+")
+        if not getattr(self, "_scroll_wheel_on", False):          # once: a theme change rebuilds the tabs
+            self._scroll_wheel_on = True
+            for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+                self.root.bind_all(ev, self._page_wheel, add="+")
+                # the wheel must never change a dropdown (theme, banner, game...) as you scroll past it:
+                # Tk's combobox turns the wheel into "pick the next value". Scroll the page instead.
+                self.root.bind_class("TCombobox", ev, self._combo_wheel)
+        return inner
+
+    def _size_scrollers(self):
+        """Ask for each page's full size (so the window can fit it), capped to the screen: past that, it scrolls."""
+        max_h = max(px(360), int(self.root.winfo_screenheight() * 0.9) - self.shell.chrome()[1] - px(40))
+        for host, cv, _sb, inner, _win in getattr(self, "_scrollers", []):
+            try:
+                if host.winfo_exists():
+                    cv.configure(width=inner.winfo_reqwidth(), height=min(inner.winfo_reqheight(), max_h))
+            except tk.TclError:
+                pass
+
+    def _combo_wheel(self, e):
+        self._page_wheel(e, over_combo=True)
+        return "break"
+
+    def _page_wheel(self, e, over_combo=False):
+        """Mouse wheel over a page that scrolls: scroll it. Boxes that scroll themselves (text, lists) keep
+        the wheel, except dropdowns, which never change value from the wheel."""
+        try:
+            w = self.root.winfo_containing(e.x_root, e.y_root)
+            if w is None or (w.winfo_class() in ("Text", "Listbox", "TSpinbox", "Spinbox", "Treeview")
+                             and not over_combo):
+                return
+            path = str(w)
+            for host, cv, sb, _inner, _win in getattr(self, "_scrollers", []):
+                if path.startswith(str(cv)) and sb.winfo_ismapped():
+                    cv.yview_scroll(int(-e.delta / 120) if e.delta else (-1 if e.num == 4 else 1), "units")
+                    return
+        except (tk.TclError, KeyError, AttributeError, ValueError):
+            pass
+
     def _fit_window(self, follow_tab=False):
         """Size the window to the tab you're on (Settings is taller than Home), within the screen. Once you
         resize the window yourself, it stays the size you chose."""
@@ -3665,6 +4071,8 @@ class App:
             self.root.update_idletasks()
             if follow_tab and getattr(self, "_user_sized", False):
                 return
+            self._size_scrollers()
+            self.root.update_idletasks()
             cw, ch = self.shell.chrome()
             inner = self.shell.inner
             tabs = [self.nb.nametowidget(t) for t in self.nb.tabs()]
@@ -4001,8 +4409,9 @@ class App:
         self.root.withdraw()                    # Windows hands focus back to the window behind (the game)
 
     def _on_close_button(self):
-        """The window's ✕ hides it instead of quitting, unless you turned that off in Settings."""
-        if not self.settings.get("x_hides", True):
+        """The window's ✕ closes Exile Advisor. Settings can make it keep running in the background instead
+        (hidden, hotkeys still on). Since 1.20 closing is the default: a hidden copy kept Python running."""
+        if not self.settings.get("x_hides", False):
             self.quit_app()
             return
         self.hide_main()
@@ -4028,7 +4437,14 @@ class App:
                 try:
                     conn, _ = lock.accept()
                     with conn:
-                        if conn.recv(16).startswith(b"show"):
+                        msg = conn.recv(1024)
+                        if not msg.startswith(b"show"):
+                            continue
+                        other = msg[5:].decode("utf-8", "replace").strip()
+                        if other and os.path.normcase(other) != os.path.normcase(os.path.abspath(__file__)):
+                            conn.sendall(b"bye")          # a copy from another folder (a newer version):
+                            q.put("handover")              # step aside so it can start
+                        else:
                             q.put("show")
                 except OSError:
                     return                      # lock closed: the tool is quitting or restarting
@@ -4037,7 +4453,9 @@ class App:
         def poll():
             try:
                 while True:
-                    q.get_nowait()
+                    if q.get_nowait() == "handover":
+                        self.quit_app()
+                        return
                     self.show_main()
             except queue.Empty:
                 pass
@@ -4656,7 +5074,7 @@ class App:
                 self.settings["base_filter"] = cand
         for k, var in (("f_base", self.f_base), ("f_strict", self.f_strict), ("f_style", self.f_style),
                        ("f_theme", self.f_theme), ("f_sounds", self.f_sounds), ("f_hide", self.f_hide),
-                       ("use_unid_tier", self.unid_var)):
+                       ("use_unid_tier", self.unid_var), ("f_plan", self.f_plan)):
             self.settings[k] = var.get()
         self._save_settings()
         lvl = self.build.level if self.build else 1
@@ -4742,7 +5160,7 @@ class App:
         lf.write_filter(out, b, b.profile, base_text, os.path.basename(base_path) if base_path else "",
                         theme=self.settings.get("f_theme", "Exile Magenta"),
                         sounds=self.settings.get("f_sounds", True), hide_offbuild=self.settings.get("f_hide", True),
-                        use_unid_tier=self.settings.get("use_unid_tier", True))
+                        use_unid_tier=self.settings.get("use_unid_tier", True), plan_wants=self._plan_filter_wants())
         self.settings["filter_made"] = True
         self._save_settings()
         if not quiet:
@@ -4755,6 +5173,7 @@ class App:
     def _refresh_home(self):
         if not hasattr(self, "home_rows"):
             return
+        self._draw_banner()
         OK, BAD, INFO = ("✔", UP), ("⚠", WARN), ("◆", DIM)
         b = self.build
         rows = []
@@ -5034,6 +5453,8 @@ class App:
             return
         if not self.capture_var.get() and self._show_currency_value(item):
             return
+        if GAME == "poe2" and not self.capture_var.get() and self._soul_core_card(item):
+            return
         self._ensure_build()
         self._update_from_log()          # one read of the game log per key press
         if self.capture_var.get():
@@ -5071,6 +5492,8 @@ class App:
         self.last_check = now
         if v.label.startswith("UPGRADE") and v.pct:
             slot = eng.weakest_slot(self.build, item)
+            if self.sweep.on:
+                self.sweep.note_gear(slot, v.pct, item.display)
             prev = self.dashboard.best.get(slot)
             if slot and (not prev or v.pct > prev[0]):
                 self.dashboard.best[slot] = (v.pct, item.display, rarity_color(item))
@@ -5081,6 +5504,9 @@ class App:
         cr = self._craft_check(item)
         if cr:
             v.craft_flag = (cr["kind"], cr["headline"])
+        v.plan_needs = self._plan_needs(item)
+        if v.plan_needs and v.tag in ("DISENCHANT", "SALVAGE", "SELL", "DUMP"):
+            v.tag, v.tag_reason = "KEEP", "your Build Plan uses it"
         self.dashboard.record(item, v, self.build)
         self.session.on_check(v.label, v.pct, item.display)
         if hasattr(self, "sess_text"):
@@ -5094,6 +5520,18 @@ class App:
             self._unique_card(item, v)
 
     # ---------------- Crafting & Selling
+    def _plan_needs(self, item):
+        """Lines from your Build Plan about this item ('Your plan uses this unique...'), or []."""
+        if GAME != "poe2" or not self.settings.get("plan_hints", True) or self.build is None \
+                or not getattr(self.build, "plan", None):
+            return []
+        try:
+            return plan_mod.item_needs(self.build.plan, self.build, item, self._char_level())
+        except Exception:
+            import traceback
+            log_error("plan needs", traceback.format_exc())
+            return []
+
     def _craft_check(self, item):
         """Is this item worth crafting or selling? None if not (or if the alerts are off / PoE1)."""
         if GAME != "poe2" or not self.settings.get("craft_alerts", True):
@@ -5225,6 +5663,20 @@ class App:
             return []
         return ["---", ("What those cost now (GGG's exchange, last hour)", GOLD, True)] + out
 
+    def _soul_core_card(self, item):
+        """A copied Soul Core (no price shown): what it's for, with an Add button. False if it isn't one."""
+        got = owned_mod.read_copy(item.raw)
+        sc = lookup.soul_core(got[1]) if got and got[0] == "item" else None
+        if not sc:
+            return False
+        self._ensure_build()
+        have = owned_mod.ensure(self.build)["items"].get(got[1], 0)
+        self.card.show(sc[0], colour_lines(lookup.soul_core_lines(*sc)), sub="soul core", secs=20,
+                       link=(lookup.SRC_CORE_LIST[0] + " (opens your browser)", lookup.SRC_CORE_LIST[1]),
+                       choices=[(f"＋ Add {got[2]} to What I have ({have})", lambda g=got: self._owned_add_copy(g),
+                                 False)])
+        return True
+
     def _show_currency_value(self, item):
         """Copied a currency (or omen, rune, uncut gem...)? Show what it's worth. False if we can't price it."""
         if not self._feeds_on() or item.rarity not in ("Currency", "Normal", "Gem") or eng.CLASS_TO_SLOTS.get(item.item_class):
@@ -5246,6 +5698,9 @@ class App:
         if r.get("div") and each < r["div"] * 0.8 and r.get("chaos"):
             lines.append((f"= {each / r['chaos']:.2f} Chaos Orbs each".replace(".00 ", " "), DIM))
         lines.append("---")
+        sc = lookup.soul_core(item.name or item.base) if GAME == "poe2" else None
+        if sc:
+            lines.append((f"Weapon: {sc[1][0]}  ·  armour: {sc[1][1]}", TEXT))
         lines.append((f"{traded:,} traded on the Currency Exchange, {market.hour_text(r['hour'])}.", DIM))
         lines.append(("An hour's average: real offers can be higher or lower.", DIM))
         got = owned_mod.read_copy(item.raw) if GAME == "poe2" else None
@@ -5333,9 +5788,9 @@ class App:
 
     # ---------------- Trade tab (PoE2): prices, converter, flagged items, crafting guide
     def _build_trade_tab(self, nb):
-        tt = ttk.Frame(nb, padding=8)
-        nb.add(tt, text="Crafting & Trade")
-        self.trade_tab = tt
+        tt = self._scroll_tab(nb, 8)
+        nb.add(tt._host, text="Crafting & Trade")
+        self.trade_tab = tt._host
         top = ttk.Frame(tt); top.pack(fill="x")
         self.rate_text = tk.StringVar(value="Prices: not loaded yet")
         ttk.Label(top, textvariable=self.rate_text, style="Gold.TLabel").pack(side="left")
@@ -5554,9 +6009,9 @@ class App:
 
     # ---------------- Cosmetics tab: what you own, built from your account's "View microtransactions" page
     def _build_cosmetics_tab(self, nb):
-        ct = ttk.Frame(nb, padding=8)
-        nb.add(ct, text="Cosmetics")
-        self.cos_tab = ct
+        ct = self._scroll_tab(nb, 8)
+        nb.add(ct._host, text="Cosmetics")
+        self.cos_tab = ct._host
         self.cos = cos.load(COSMETICS_PATH)
         top = ttk.Frame(ct); top.pack(fill="x")
         ttk.Label(top, text="Do I own this?", style="Gold.TLabel").pack(side="left")
@@ -5755,9 +6210,9 @@ class App:
 
     # ---------------- Castle War tab (PoE2): a live map while the tab is open
     def _build_castle_tab(self, nb):
-        ct = ttk.Frame(nb, padding=8)
-        nb.add(ct, text="Castle War")
-        self.castle_tab = ct
+        ct = self._scroll_tab(nb, 8)
+        nb.add(ct._host, text="Castle War")
+        self.castle_tab = ct._host
         top = ttk.Frame(ct); top.pack(fill="x")
         self.castle_head = tk.StringVar(value="Open this tab to load the castle map")
         ttk.Label(top, textvariable=self.castle_head, style="Gold.TLabel").pack(side="left")
@@ -5994,7 +6449,13 @@ class App:
         if "uncut" in g_:
             kind, lvl = g_["uncut"], g_["level"]
             have = owned_mod.gem_count(owned_mod.ensure(self.build), kind, lvl) if kind in owned_mod.GEM_ROWS else 0
-            self.card.show(f"Uncut {kind.title()} Gem (level {lvl})", gem_cut_lines(lvl, kind, self.build),
+            lines = gem_cut_lines(lvl, kind, self.build)
+            want = plan_mod.gem_needs(self.build.plan, self.build, kind, lvl, self._char_level()) \
+                if getattr(self.build, "plan", None) and self.settings.get("plan_hints", True) else []
+            if want:
+                lines = [("📜 Your Build Plan needs: " + ", ".join(want) + ". This gem can make "
+                          + ("it." if len(want) == 1 else "any of them."), TITLE_COL, True)] + lines
+            self.card.show(f"Uncut {kind.title()} Gem (level {lvl})", lines,
                            sub="what to cut it into", secs=40,
                            choices=[(f"＋ Add to What I have ({have})", lambda: self._owned_add_gem(kind, lvl), False)]
                            if kind in owned_mod.GEM_ROWS else None)
@@ -6044,9 +6505,9 @@ class App:
             return 1
 
     def _build_plan_tab(self, nb):
-        outer = ttk.Frame(nb, padding=4)
-        nb.add(outer, text="Build Plan")
-        self.plan_tab = outer
+        outer = self._scroll_tab(nb, 4)
+        nb.add(outer._host, text="Build Plan")
+        self.plan_tab = outer._host
         inner = ttk.Notebook(outer)
         inner.pack(fill="both", expand=True)
         self.plan_nb = inner
@@ -6135,9 +6596,35 @@ class App:
             return
         p = self._plan()
         plan_mod.add_guide(p, g, slot)
+        self._plan_reweigh()
         eng.save_build(self.build, BUILD_PATH)
         self._refresh_plan_view()
         self._flash(f"Guide {min(slot, len(p['guides']) - 1) + 1}: {g['title']} ({plan_mod.summary(g)})")
+
+    def _plan_filter_wants(self):
+        """What the loot filter should highlight for your Build Plan (PoE2 only; None without a plan)."""
+        if GAME != "poe2" or not self.settings.get("f_plan", True) or self.build is None \
+                or not getattr(self.build, "plan", None):
+            return None
+        try:
+            return plan_mod.filter_wants(self.build.plan, self.build, owned_mod.ensure(self.build), self._char_level())
+        except Exception:
+            return None
+
+    def _set_plan_option(self, key, on):
+        self.settings[key] = bool(on)
+        self._save_settings()
+        if key == "guide_weights":
+            guide.GUIDE_WEIGHTS_ON = bool(on)
+            self._plan_reweigh()
+
+    def _plan_reweigh(self):
+        """Item scores lean toward the guide's gear (see guide.apply_guide_weights), unless weights are locked."""
+        if not self.settings.get("weights_locked"):
+            try:
+                guide.recompute_weights(self.build)
+            except Exception:
+                pass
 
     def _plan_paste_mine(self):
         try:
@@ -6160,6 +6647,7 @@ class App:
                                        minvalue=1, maxvalue=len(names), parent=self.root)
         if pick:
             plan_mod.remove_guide(p, pick - 1)
+            self._plan_reweigh()
             eng.save_build(self.build, BUILD_PATH)
             self._refresh_plan_view()
 
@@ -6324,8 +6812,10 @@ class App:
         self.sweep_btn.pack(side="left")
         self.sweep_fresh = tk.BooleanVar(value=False)
         ttk.Checkbutton(sw, text="start from zero", variable=self.sweep_fresh).pack(side="left", padx=6)
-        self.sweep_lbl = ttk.Label(sw, text="Sweep: open a stash tab, hover each item and press Ctrl+C. Click Done "
-                                            "when finished.", style="Dim.TLabel")
+        self.sweep_lbl = ttk.Label(sw, text="Sweep: open a stash tab, hover each item (gems, runes, currency, gear) and "
+                                            "press Ctrl+C. Click Done "
+                                            "when finished. At the end you get totals.", style="Dim.TLabel",
+                                   wraplength=px(620), justify="left")
         self.sweep_lbl.pack(side="left", padx=6)
         grid = tk.Frame(ot, bg=BG)
         grid.pack(fill="x")
@@ -6377,6 +6867,45 @@ class App:
             self.sweep_lbl.configure(text=f"Sweeping: {self.sweep.count} counted"
                                      + (f" · last: {self.sweep.last}" if self.sweep.last else ""))
 
+    def _sweep_summary_lines(self):
+        """The card after a sweep: what was counted, your currency (with GGG's hourly prices when the feeds
+        are on) and the best gear you passed over that beats what you wear."""
+        sw = self.sweep
+        out = []
+        if sw.added:
+            out.append(("Counted into What I have", GOLD, True))
+            for name, n in sorted(sw.added.items()):
+                out.append((f"  {name} ×{n}", TEXT))
+        if sw.currency:
+            if out:
+                out.append("---")
+            out.append(("Currency you swept", GOLD, True))
+            r = self._prices() if self._feeds_on() else None
+            total, rows = 0.0, []
+            for name, n in sw.currency.items():
+                p_ = market.item_price(r, name) if r else None
+                val = p_[0] * n if p_ else 0.0
+                total += val
+                rows.append((val, name, n, p_ is not None))
+            for val, name, n, priced in sorted(rows, key=lambda x: (-x[0], x[1])):
+                worth = f"  ≈ {market.value_text(val, r.get('div'))}" if priced and val else ""
+                out.append((f"  {name} ×{n:,}{worth}", TEXT))
+            if total and r:
+                out.append((f"About {market.value_text(total, r.get('div'))} in all, at last hour's Currency "
+                            "Exchange prices.", UP, True))
+            elif not r:
+                out.append(("Turn on GGG's price feed in Settings to see what it's worth.", DIM))
+        if sw.gear:
+            if out:
+                out.append("---")
+            out.append(("Gear in your stash worth wearing", GOLD, True))
+            for slot, (pct, name) in sorted(sw.gear.items(), key=lambda x: -x[1][0]):
+                out.append((f"  {slot}: {name}  (+{pct}%)", UP))
+            out.append(("Put it on, then Ctrl+Alt+C it so I save it as your gear.", DIM))
+        if not out:
+            out.append(("Nothing was counted. Hover each item and press Ctrl+C while the sweep is on.", DIM))
+        return out
+
     def _owned_changed(self):
         eng.save_build(self.build, BUILD_PATH)
         self._refresh_owned_grid()
@@ -6423,6 +6952,9 @@ class App:
             self.sweep_btn.configure(text="Start stash sweep")
             self.sweep_lbl.configure(text=f"Sweep done: {n} counted.")
             self._owned_changed()
+            if n or self.sweep.gear:
+                self.card.show("Stash sweep: what you have", self._sweep_summary_lines(), sub=f"{n} counted",
+                               secs=None, link=("Open What I have", lambda: self._open_tab("owned_tab")))
             return
         self.sweep.start(owned_mod.ensure(self.build), fresh=self.sweep_fresh.get())
         self.sweep_btn.configure(text="✔ Done")
@@ -6432,9 +6964,9 @@ class App:
 
     # ---------------- Look it up tab
     def _build_lookup_tab(self, nb):
-        lt = ttk.Frame(nb, padding=8)
-        nb.add(lt, text="Look it up")
-        self.lookup_tab = lt
+        lt = self._scroll_tab(nb, 8)
+        nb.add(lt._host, text="Look it up")
+        self.lookup_tab = lt._host
         ttk.Label(lt, text="Quest items, permanent bonuses by area, how league mechanics work, and every skill gem. "
                            "Ctrl+C a quest item in game for its note. Written in our own words, with links to the "
                            "sources.", style="Dim.TLabel", wraplength=px(880), justify="left").pack(anchor="w", pady=(0, 6))
@@ -6470,12 +7002,13 @@ class App:
         q = self.lookup_q.get().strip()
         if len(q) < 2:
             rows = [("mechanic", k, m["title"], "") for k, m in lookup.MECHANICS.items()]
+            rows += [("soulcores", "", "Soul core list", "")]
             rows += [("area", a, a, "") for a in lookup.AREAS]
         else:
             rows = lookup.search(q, limit=60)
         self._lookup_rows = rows
         lb.delete(0, "end")
-        icon = {"mechanic": "◆", "area": "⌖", "quest": "✉", "gem": "◇"}
+        icon = {"mechanic": "◆", "area": "⌖", "quest": "✉", "gem": "◇", "soulcore": "✧", "soulcores": "✧"}
         for kind, _k, title, _s in rows:
             lb.insert("end", f"{icon.get(kind, '•')} {title}")
 
@@ -6509,6 +7042,11 @@ class App:
         elif kind == "quest":
             hit = lookup.quest_item(key)
             self._lookup_render(key, lookup.quest_lines(*hit), (hit[0] + " on the wiki", lookup.wiki_search(hit[0])))
+        elif kind == "soulcores":
+            self._lookup_render("Soul cores", lookup.soul_core_list_lines(), lookup.SRC_CORE_LIST)
+        elif kind == "soulcore":
+            hit = lookup.soul_core(key)
+            self._lookup_render(key, lookup.soul_core_lines(*hit), lookup.SRC_CORE_LIST)
         else:
             self._open_skills(key)
 
@@ -6556,9 +7094,9 @@ class App:
 
     # ---------------- Skills tab
     def _build_skills_tab(self, nb):
-        sk = ttk.Frame(nb, padding=8)
-        nb.add(sk, text="Skills & Builds")
-        self.skills_tab = sk
+        sk = self._scroll_tab(nb, 8)
+        nb.add(sk._host, text="Skills & Builds")
+        self.skills_tab = sk._host
         if GAME != "poe2":
             ttk.Label(sk, text="Skill gem help is PoE2-only for now. PoE1's gems and links work differently: "
                                "it's planned.", style="Dim.TLabel").pack(anchor="w")
@@ -6800,7 +7338,14 @@ That's it. Everything else is optional."""),
 4. Optional: Paste my build (your own PoB export) to compare passive trees.
    "How do I copy a PoB code?" shows the steps.
 The code is read here on your PC. Exile Advisor never opens the guide sites.
-Quick menu → Build Plan shows the steps in game."""),
+Quick menu → Build Plan shows the steps in game.
+With a guide pasted, the plan follows you around:
+- Items and uncut gems you Ctrl+C say "Your plan needs this" when the guide
+  uses them (a unique it wears, its base for a slot, a skill the gem can make).
+- Level up and a slim note says when the guide's next stage starts.
+- Item scores lean toward the stats on the guide's gear.
+- Your loot filter lights up the guide's uniques, bases and uncut gem levels.
+Each one can be switched off in Settings (and on the Loot filter tab)."""),
 
 ("What I have: uncut gems, runes, soul cores (PoE2)", """
 Build Plan → What I have. Left click a cell adds one, right click removes one.
@@ -6808,15 +7353,26 @@ Uncut Skill Gems go to level 20, Spirit 4-20, Support 1-5. The game's Gems
 stash tab → Uncut sorts them by level, so you can count each row there.
 Faster: Start stash sweep, hover each item in a stash tab and press Ctrl+C,
 then click Done. It pauses while you're out of town. Ctrl+C on an uncut gem or
-rune also shows an Add button on its card."""),
+rune also shows an Add button on its card.
+At Done you get totals: what was counted, the currency you swept (with its value
+when GGG's price feed is on) and any gear you passed that beats what you wear."""),
 
 ("Look it up: quest items, areas, mechanics (PoE2)", """
 Ctrl+C a quest item: what it's for and where to take it.
-Entering an area with a permanent bonus (Spirit, resistances, passive points)
-shows a short checklist; entering a league mechanic like Atziri's Temple shows
-how it works. Look it up tab: search anything, click a bonus to tick it off.
+Entering an area with a permanent bonus (Spirit, resistances, passive points;
+Acts 1-6) shows a short checklist; entering a league mechanic's hub shows how
+it works. Explained: Atziri's Temple, Trial of Chaos, Breach, Delirium, Ritual,
+Expedition, Abyss, uncut gems, sockets. Ctrl+C a soul core for what it's for.
+Look it up tab: search anything (soul cores too), click a bonus to tick it off.
 In town these cards stay until you click them. Out in a combat area you only
 get a slim notice that fades; the card waits until you're back in town."""),
+
+("Change the Home banner picture", """
+Settings → Background picture: Theme's default, Sorcerer battle, Ruins at dusk,
+Falling code (animated, in your theme's accent colour),
+My own picture… (any PNG or GIF; with the Pillow add-on also JPG, scaled to fit),
+or None. Your picture is copied into your data folder and included in backups.
+A GGG wallpaper you downloaded is fine for your own use: it stays on your PC."""),
 
 ("Is this item better? (Ctrl+C)", """
 Hover any item (on the ground, in your stash, at a vendor) and press Ctrl+C.
@@ -6974,11 +7530,12 @@ Verdant Toxic, Blood Crimson, Void Violet, Ashen Silver, Sekhema Sand,
 High Contrast). Make my own… saves an editable copy; Load a theme file…
 adds one someone shared with you.
 The Exile Advisor window: drag it by its title plate, resize it from the grip
-in the bottom corner, and use – to minimise. Its ✕ hides it and the tool
-keeps running.
-Bring it back with Ctrl+Shift+E → Exile Advisor window (or start Exile
-Advisor again). Close the tool completely: Ctrl+Shift+E → Exit. You can
-also set a show/hide key for the window in Settings → More hotkeys."""),
+in the bottom corner, and use – to minimise. Its ✕ closes the tool. To keep
+it running for the hotkeys instead, minimise it, or tick "Keep running in
+the background when I press ✕" in Settings. Then bring it back with
+Ctrl+Shift+E → Exile Advisor window (or start Exile Advisor again), and close
+it completely with Ctrl+Shift+E → Exit. You can also set a show/hide key for
+the window in Settings → More hotkeys."""),
 
 ("Boss cards, deaths and your session", """
 As you play, the tool follows the game's log: the area you're in and its level
@@ -7061,15 +7618,34 @@ def main():
             pass
     import socket
     import traceback
-    lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    def claim():
+        s_ = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s_.bind(("127.0.0.1", INSTANCE_PORT))        # second copy can't bind: it's already running
+        s_.listen(1)
+        return s_
     try:
-        lock.bind(("127.0.0.1", INSTANCE_PORT))      # second copy can't bind: it's already running
-        lock.listen(1)
+        lock = claim()
     except OSError:
         try:                                        # already running: ask it to show its window
             with socket.create_connection(("127.0.0.1", INSTANCE_PORT), timeout=2) as c:
-                c.sendall(b"show")
-            return
+                c.sendall(b"show " + os.path.abspath(__file__).encode("utf-8"))
+                c.settimeout(3)
+                try:
+                    answer = c.recv(16)
+                except OSError:
+                    answer = b""
+            if answer != b"bye":
+                return                              # same copy: it shows its window
+            lock = None                             # a copy from another folder is closing for us
+            for _ in range(40):
+                time.sleep(0.15)
+                try:
+                    lock = claim()
+                    break
+                except OSError:
+                    continue
+            if lock is None:
+                raise OSError("the other copy didn't close")
         except OSError:
             r = tk.Tk(); r.withdraw()
             messagebox.showinfo("Exile Advisor", "Exile Advisor is already running (check your taskbar).")
@@ -7094,8 +7670,31 @@ def main():
     except tk.TclError:
         SCALE = BASE_SCALE = 1.0
     pick_fonts(root)
+    # Python's garbage collector can run on whichever thread happens to allocate memory: the keyboard hook,
+    # a download. If it frees a Tk picture or variable there, Tcl (which wants everything freed on the thread
+    # that made it) stops with "Fatal Error: alloc: invalid block". So the collector only ever runs here, on
+    # the window's own thread, every 15 seconds (plain reference counting still frees most things at once).
+    import gc
+    gc.disable()
+
+    def collect():
+        try:
+            gc.collect()
+            root.after(15000, collect)
+        except tk.TclError:
+            pass
+    root.after(15000, collect)
     root._app = App(root)
     root.mainloop()
+    # Leave straight away. A normal Python exit tears Tcl down while background threads (the hotkey hook, the
+    # second-copy listener, downloads) can still be running, and on Windows that ends in Tcl's "Fatal Error:
+    # alloc: invalid block" box after you press ✕. Settings are already saved by now.
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(0)
 
 
 if __name__ == "__main__":

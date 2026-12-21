@@ -15,6 +15,13 @@ SRC_TEMPLE = ("Temple of Atziri (PoE2 wiki)", "https://www.poe2wiki.net/wiki/Tem
 SRC_GEMS = ("Uncut gems (PoE2 wiki)", "https://www.poe2wiki.net/wiki/Uncut_gem")
 SRC_SOUL = ("Soul Cores (PoE2 wiki)", "https://www.poe2wiki.net/wiki/Soul_Core")
 SRC_RUNES = ("Runes and Soul Cores (Maxroll)", "https://maxroll.gg/poe2/resources/runes-and-soul-cores")
+SRC_ENDGAME = ("Endgame activities (Maxroll)", "https://maxroll.gg/poe2/resources/endgame-activities")
+SRC_BREACH = ("Breach (PoE2 wiki)", "https://www.poe2wiki.net/wiki/Breach")
+SRC_DELIRIUM = ("Delirium (PoE2 wiki)", "https://www.poe2wiki.net/wiki/Delirium")
+SRC_RITUAL = ("Ritual (PoE2 wiki)", "https://www.poe2wiki.net/wiki/Ritual")
+SRC_EXPEDITION = ("Expedition (PoE2 wiki)", "https://www.poe2wiki.net/wiki/Expedition")
+SRC_ABYSS = ("Abyss (PoE2 wiki)", "https://www.poe2wiki.net/wiki/Abyss")
+SRC_CORE_LIST = ("Soul core list with current numbers (poe2db)", "https://poe2db.tw/us/Soul_Core")
 
 
 def wiki_search(text: str) -> str:
@@ -57,6 +64,14 @@ QUEST_ITEMS = {
                     "Halls of the Dead (Act 4)", "Always."),
     "Shark Fin": ("Bring it to Kaimana and choose Kaom's Lesson or Rakiata's Lesson.",
                   "Drops from the Great White One, Whakapanu Island (Act 4)", "Always."),
+    "Mysterious Vial": ("Drink it (right-click) for +5% maximum Life, for good.",
+                        "Elwynian hands it over in the Hideaway once the Roach Nests on the Cisterns' "
+                        "Waterwheel are gone (Act 5)", "Always."),
+    "Gemcrust Skull": ("Use it (right-click) for +40 Spirit, for good.",
+                       "Destroy the Heart of the Blight in the Blighted Crypt (Act 5)", "Always: Spirit runs your buffs."),
+    "Book of Specialisation": ("Read it (right-click) for +2 passive points.",
+                               "Act 5: from Cedrus or Elwynian after Thrax in the Grand Arena, and from Armando, "
+                               "the Showman in the Den of Pleasure", "Always."),
 }
 
 # ---------------------------------------------------------------- areas
@@ -89,12 +104,22 @@ AREAS = {
     "Abandoned Prison": [("Goddess of Justice", "in the Chapel", "pick: 30% more Life or Mana flask recovery")],
     "Whakapanu Island": [("The Great White One", "kill it, bring the Shark Fin to Kaimana",
                           "Kaom's Lesson or Rakiata's Lesson")],
+    "The Cisterns": [("Roach Nests on the Waterwheel", "destroy them, then drink the Mysterious Vial Elwynian "
+                      "gives you in the Hideaway", "+5% maximum Life")],
+    "The Grand Arena": [("Thrax", "kill him, pick up Veronica, take the Book of Specialisation from Cedrus or "
+                         "Elwynian", "+2 passive points")],
+    "Blighted Crypt": [("Heart of the Blight", "destroy it and use the Gemcrust Skull", "+40 Spirit")],
+    "Den of Pleasure": [("Armando, the Showman", "kill him and read the Book of Specialisation he drops",
+                         "+2 passive points")],
+    "Oriana's Dream": [("Oriana, the Fractured", "kill her", "+2 passive points")],
+    "The Ziggurat Refuge": [("Doryani", "talk to him after the Beast is dead", "+2 passive points")],
 }
 AREA_ACT = {"Clearfell": 1, "The Hunting Grounds": 1, "Freythorn": 1, "Ogham Farmlands": 1, "Ogham Manor": 1,
             "Keth": 2, "Deshar": 2, "The Spires of Deshar": 2, "The Valley of the Titans": 2,
             "Jungle Ruins": 3, "The Venom Crypts": 3, "The Azak Bog": 3, "Jiquani's Machinarium": 3, "Aggorat": 3,
             "Journey's End": 4, "Halls of the Dead": 4, "Eye of Hinekora": 4, "Abandoned Prison": 4,
-            "Whakapanu Island": 4}
+            "Whakapanu Island": 4, "The Cisterns": 5, "The Grand Arena": 5, "Blighted Crypt": 5,
+            "Den of Pleasure": 5, "Oriana's Dream": 6, "The Ziggurat Refuge": 6}
 
 # ---------------------------------------------------------------- mechanics
 # key -> {title, what, steps, goal, area (regex for the game log), words (search), sources}
@@ -169,7 +194,140 @@ MECHANICS = {
         "words": "socket sockets rune runes artificer salvage bench desert glacial storm body",
         "sources": [SRC_RUNES],
     },
+    "breach": {
+        "title": "Breach",
+        "what": "Hands in the map open a rift; while it's open, monsters from another world pour out.",
+        "steps": [
+            "Touch the hand. The rift is unstable and slowly closes; every Breach monster you kill keeps it open "
+            "and fills its stability bar.",
+            "At full stability tougher monsters come through the middle. Kill them and the breach closes for good.",
+            "Pick up the Breach Splinters and the hive materials: they're spent at the Breach hub on rings, "
+            "amulets, belts and currency.",
+            "Want more? Slot a Breach Tablet into your map device, and spend points on Breach's Atlas tree.",
+        ],
+        "goal": "Jewellery crafting (rings, amulets, belts: often a new character's weakest slots) and the "
+                "splinters that lead to Breach's pinnacle fight.",
+        "area": r"Monastery of the Keepers",
+        "words": "breach hands rift splinter splinters breachstone hive hiveblood wombgift xesht tablet",
+        "sources": [SRC_BREACH, SRC_ENDGAME],
+    },
+    "delirium": {
+        "title": "Delirium",
+        "what": "Walk through a mirror and a fog spreads over the map: the deeper you go, the harder and richer "
+                "it gets.",
+        "steps": [
+            "Go through the Mirror of Delirium. Stay inside the fog: it moves with you and ends if you leave it.",
+            "Monsters inside get extra modifiers and Delirium demons join in; rewards grow as the fog deepens.",
+            "Kill the map boss while the fog is up for the biggest payout.",
+            "Liquid Emotions: anoint amulets and reshape jewels. Simulacrum Splinters: save them for the "
+            "Simulacrum, Delirium's wave arena.",
+        ],
+        "goal": "Liquid Emotions for amulets and jewels, and the Simulacrum.",
+        "area": r"Simulacrum",
+        "words": "delirium mirror fog emotions liquid distilled simulacrum splinter anoint tablet",
+        "sources": [SRC_DELIRIUM, SRC_ENDGAME],
+    },
+    "ritual": {
+        "title": "Ritual",
+        "what": "Stone altars soak up the monsters you kill near them, then bring them back for a second round.",
+        "steps": [
+            "Kill monsters inside an altar's circle, then activate the altar: the circle closes.",
+            "The dead come back. Kill them all again to finish the ritual and earn Tribute.",
+            "After the last altar, spend Tribute on the rewards on offer. You can defer one you can't afford "
+            "yet and buy it in a later Ritual.",
+            "Leftover Tribute still counts toward Ritual's bigger events, so don't feel you must spend it all.",
+        ],
+        "goal": "Uniques and Omens (Omens change what your next currency item does).",
+        "area": r"Caer Tarth",
+        "words": "ritual altar altars tribute defer favour favours omen omens king mists bodach tablet",
+        "sources": [SRC_RITUAL, SRC_ENDGAME],
+    },
+    "expedition": {
+        "title": "Expedition",
+        "what": "A Kalguuran dig site: you place a chain of explosives and blow up the ground to unearth "
+                "chests, monsters and relics.",
+        "steps": [
+            "Use the detonator, then place explosives in a chain: you only get a set number, so plan the route.",
+            "Hit the markers and remnants. A remnant's modifiers make what it uncovers both harder and "
+            "more rewarding: read them before you blast it.",
+            "Detonate, kill what comes out, open the chests.",
+            "Logbooks from Expedition open bigger dig sites on the Atlas.",
+        ],
+        "goal": "Runes, Verisium for runeforging, uncut gems and currency.",
+        "area": r"Kingsmarch",
+        "words": "expedition explosive explosives detonator remnant remnants logbook verisium runeforging kalguur "
+                 "dannig olroth tablet",
+        "sources": [SRC_EXPEDITION, SRC_ENDGAME],
+    },
+    "abyss": {
+        "title": "Abyss",
+        "what": "Cracks in the ground spew packs of monsters; seal them and the pit underneath wakes up.",
+        "steps": [
+            "Kill the monsters around each crack (fissure) to close it.",
+            "When every fissure is closed, a big wave of Abyssal monsters climbs out of the pit. They can take "
+            "the modifiers of monsters you killed, so expect a fight.",
+            "Loot the Abyssal trove. The last Abyss in an area can open into the Abyssal Depths, a dungeon with "
+            "a boss.",
+            "Bones Desecrate a rare item (an unrevealed modifier you reveal later); Abyss Omens steer what you get.",
+        ],
+        "goal": "Desecrated modifiers on your rares, and the road to Abyss's pinnacle fight.",
+        "area": r"Abyssal Depths|Well of Souls",
+        "words": "abyss abyssal crack cracks fissure fissures pit depths desecrate desecrated bones kulemak omen tablet",
+        "sources": [SRC_ABYSS, SRC_ENDGAME],
+    },
 }
+
+# ---------------------------------------------------------------- soul cores
+# The regular (non-limited) ones: what each is for, in broad strokes. The numbers change between patches,
+# so they live on the linked list, not here. (weapon, armour)
+SOUL_CORES = {
+    "Soul Core of Atmohua": ("turns part of the item's attribute requirements into Strength",
+                             "the same, on armour"),
+    "Soul Core of Cholotl": ("turns part of the item's attribute requirements into Dexterity",
+                             "the same, on armour"),
+    "Soul Core of Zantipi": ("turns part of the item's attribute requirements into Intelligence",
+                             "the same, on armour"),
+    "Soul Core of Tacati": ("poison builds (stronger poison)", "chaos resistance"),
+    "Soul Core of Citaqualotl": ("elemental attack damage", "all elemental resistances"),
+    "Soul Core of Quipolatl": ("attack speed", "a defensive bonus that depends on the armour slot"),
+    "Soul Core of Azcapa": ("Spirit", "gold and rarity-type bonuses on some slots"),
+    "Soul Core of Opiloti": ("bleeding builds", "a slot bonus (see the list)"),
+    "Soul Core of Jiquani": ("life when you kill", "maximum life"),
+    "Soul Core of Zalatl": ("mana when you kill", "maximum mana"),
+    "Soul Core of Puhuarte": ("ignite (fire) builds", "maximum fire resistance on some slots"),
+    "Soul Core of Tzamoto": ("freeze (cold) builds", "maximum cold resistance on some slots"),
+    "Soul Core of Xopec": ("shock (lightning) builds", "maximum lightning resistance on some slots"),
+    "Soul Core of Topotante": ("elemental penetration", "less effect of ailments on you"),
+    "Soul Core of Ticaba": ("critical damage", "less critical damage taken"),
+    "Soul Core of Vizoma": ("accuracy (or spell crit on caster weapons)", "a slot bonus (see the list)"),
+}
+
+
+def soul_core(name: str):
+    """(name, (weapon, armour)) for a soul core name (case and 'the' tolerant), or None."""
+    k = _key(name)
+    for n, v in SOUL_CORES.items():
+        if _key(n) == k or _key(n).endswith(" " + k):
+            return n, v
+    return None
+
+
+def soul_core_lines(name: str, info) -> list:
+    weapon, armour = info
+    return [("In a martial weapon: " + weapon, "text"), ("In armour: " + armour, "text"), "---",
+            ("Once socketed it can't come out (another core or rune can replace it, destroying it).", "dim"),
+            ("Exact numbers change between patches: see the linked list.", "dim")]
+
+
+def soul_core_list_lines() -> list:
+    out = [("Soul Cores are runes from the Trial of Chaos: weapon effect → armour effect.", "text"), "---"]
+    for n, (w, a) in SOUL_CORES.items():
+        out.append((n.replace("Soul Core of ", ""), "gold", True))
+        out.append((f"   weapon: {w}  ·  armour: {a}", "text"))
+    out.append("---")
+    out.append(("Endgame and ancient cores (the “Soul Core of …” ones with a god's name in front, and the "
+                "Theses) are rarer, limited to one each, and change by patch: see the list.", "dim"))
+    return out
 
 
 def mechanic_for_area(area: str):
@@ -265,6 +423,9 @@ def search(text: str, limit: int = 30) -> list:
     for name, (todo, where, _w) in QUEST_ITEMS.items():
         if hit(name + " " + todo + " " + where):
             out.append(("quest", name, name, todo))
+    for name, (w, a) in SOUL_CORES.items():
+        if hit(name + " soul core cores rune socket " + w + " " + a):
+            out.append(("soulcore", name, name, w))
     try:
         import advisor_gems as gems
         for n in gems.search(q, "all", limit=limit):

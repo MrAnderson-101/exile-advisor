@@ -35,3 +35,20 @@ this project's licence (PolyForm Noncommercial 1.0.0, see LICENSE).
 ## Path of Exile
 Path of Exile and Path of Exile 2 are trademarks of Grinding Gear Games. Exile Advisor is a
 fan-made tool and is not affiliated with or endorsed by Grinding Gear Games.
+
+## Banner pictures
+`assets/backgrounds/default_battle.png` (the default banner) is AI-generated art made for this project by its
+owner and retouched by hand. It contains no game art and is covered by this project's licence (PolyForm
+Noncommercial 1.0.0, see LICENSE).
+`assets/backgrounds/example_ruins.png` is original art drawn entirely by `tools/make_example_background.py`
+(this project's code, MIT). It contains no game art. A picture you choose yourself in Settings is copied only
+into your own data folder and is never part of Exile Advisor.
+
+## Look it up notes and Build Plan
+The notes in `advisor_lookup.py` are written in this project's own words from public facts and link to their
+sources (the PoE2 community wiki, ConquestCapped, Maxroll). No wiki text is copied. Path of Building codes are
+decoded on your PC; Path of Building Community is MIT-licensed and none of its code is included.
+
+## Fuzz frame
+`assets/frames/fuzz/` is made by `tools/make_fuzz_frame.py`, which recolours this project's own PoE2 frame
+art and redraws its skulls out of code digits.

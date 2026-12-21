@@ -85,12 +85,20 @@ It only suggests supports the game's own rules allow on that skill, and puts the
 ## Build Plan (PoE2)
 Follow a guide without alt-tabbing. Copy a guide's Path of Building code (Maxroll and Mobalytics guides have a Copy PoB button), click **Build Plan → Paste guide 1**, and you get **Do this now**: up to five steps that matter, best first. That covers low resistances, which uncut gem to cut for the guide's skills, its supports, empty sockets and the uniques it uses. Tick steps off, or say *Not now*. Levelling stages switch by your level, and you can keep two guides per character (levelling and endgame). Paste your own PoB export too and it compares passive trees.
 
-**What I have** (inside Build Plan) is a clickable grid of your uncut gems by level, plus runes and soul cores, so the plan knows what you can cut. A **stash sweep** counts them as you Ctrl+C through a stash tab.
+Once a guide is in, the plan follows you around the game:
+- **"Your plan needs this"** on items and uncut gems you Ctrl+C: a unique the guide wears, the base it uses for a slot, or the skills an uncut gem can become.
+- **Level-up notes:** a slim note (never a pop-up you have to close) when the guide's next stage starts or a new step opens up.
+- **Guide-weighted scores:** item verdicts lean toward the stats on the guide's gear for your stage.
+- **Loot filter highlights:** the guide's uniques and bases, and uncut gems of the level its next skills need.
+
+Each can be switched off in Settings (the filter one on the Loot filter tab).
+
+**What I have** (inside Build Plan) is a clickable grid of your uncut gems by level, plus runes and soul cores, so the plan knows what you can cut. A **stash sweep** counts them as you Ctrl+C through a stash tab, and when you click Done it totals what you swept: gems and runes, your currency (with its value from GGG's hourly prices when that feed is on) and any gear you passed that beats what you wear.
 
 The build code is decoded on your PC. Exile Advisor never opens Maxroll, Mobalytics or any guide site: you copy the code there yourself. Path of Building doesn't need to be installed.
 
 ## Look it up (PoE2)
-Ctrl+C a quest item to see what it's for and where to take it. Entering an area with a permanent bonus (Spirit, resistances, passive points, Acts 1-4) shows a short checklist, and entering a league mechanic like Atziri's Temple explains what to do. The **Look it up** tab searches all of it plus every skill gem. Notes are written in our own words and link to their sources (the PoE2 wiki and others); no wiki text is copied.
+Ctrl+C a quest item to see what it's for and where to take it. Entering an area with a permanent bonus (Spirit, resistances, passive points, Acts 1-6) shows a short checklist, and entering a league mechanic's hub explains what to do. Explained so far: Atziri's Temple, Trial of Chaos, Breach, Delirium, Ritual, Expedition, Abyss, uncut gems and sockets, plus a soul core list (what each is for; Ctrl+C one in game too). The **Look it up** tab searches all of it plus every skill gem. Notes are written in our own words and link to their sources (the PoE2 wiki and others); no wiki text is copied.
 
 In town these cards stay until you click them. In a combat area you only get a slim notice that fades, and the card waits until you're back in town.
 
@@ -117,6 +125,11 @@ Prices are downloaded at most once an hour, the castle map only when you open it
 
 ## Cosmetics
 The **Cosmetics** tab is a checklist of what you own and want, shared by PoE1 and PoE2 like your account's cosmetics. To fill it, open your account page on pathofexile.com → **View microtransactions**, click the page, press Ctrl+A then Ctrl+C, and click **Import from clipboard**. Repeat for each page; only new items are added, so do it again after a purchase. Then type in **Do I own this?** before you buy. Exile Advisor never opens that page itself: it only reads what you copy. The list is saved on your PC (`%APPDATA%\ExileAdvisor\cosmetics.json`) as soon as anything changes, kept through updates, and included in the daily backups. No GGG pictures are included (they're GGG's art); you can attach your own screenshot to any item.
+
+## Home banner picture
+The Home tab shows your character over a banner picture: a sorcerer battle by default (no game art; the Fuzz theme uses falling code), with *ruins at dusk* as another pick. **Settings → Background picture** also lets you use your own picture, falling code (animated) or none.
+
+**Fuzz theme:** Steam friends-list colours with a gunmetal frame whose skulls are made of green code. Pick it in Settings → Theme. Synthwave (hot pink skulls) and Toxic (lime and pink skulls) are lit on a gloss-black frame; Obsidian (gloss black) and The Void (rainbow black glass) sit in the same list. Your picture stays on your PC.
 
 ## Several characters
 Each character keeps its own gear, skills and stats. Exile Advisor switches by itself when the game log shows you on another character, and you can switch by hand on **My gear → Character**.

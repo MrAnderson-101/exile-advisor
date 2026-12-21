@@ -116,8 +116,56 @@ THEMES = {
         "accent_dim": "#665c00", "band": "#141400", "title": "#ffffff", "title_glow": "#555500",
         "hover": "#333300",
     },
+    # Mike's theme: the Steam friends list in game. Body #17191e, header navy #1b232c / #263a43, gunmetal bar
+    # #434953, friend-name lime #d5f4b1, in-game green #94b82e, list text #b7ccd5, icons #718492, avatar code
+    # green #3be9b1 (sampled from a screenshot). Comes with its own frame: gunmetal, skulls made of code.
+    "Fuzz": {
+        "bg": "#17191e", "bg2": "#1b232c", "bg3": "#2c333c", "field": "#0a0b0d", "trim": "#5b7f8f",
+        "trim_dim": "#2a3d48", "heading": "#94b82e", "text": "#b7ccd5", "dim": "#718492", "faint": "#4a5662",
+        "rule": "#263038", "mods": "#8fb4ff", "accent": "#3be9b1", "accent_soft": "#a9d86a",
+        "accent_dim": "#14473a", "band": "#263a43", "title": "#d5f4b1", "title_glow": "#12506a",
+        "hover": "#434953", "frame": "fuzz", "banner": "matrix",
+    },
+    # Fuzz's cousins with hot pink (Dec 2026): a gloss-black frame whose skulls glow in the theme's colours
+    # (only Fuzz has the code skulls and the falling-code banner). "rain"/"rain2": the spoon's falling-code colours when they differ
+    # from the accent (and the banner's, if you pick falling code in Settings).
+    "Synthwave": {   # pink headings, teal code, purple trim, Fuzz's lime title
+        "bg": "#17191e", "bg2": "#1b232c", "bg3": "#2c333c", "field": "#0a0b0d", "trim": "#7a5a8f",
+        "trim_dim": "#2a3d48", "heading": "#ff4fb0", "text": "#b7ccd5", "dim": "#718492", "faint": "#4a5662",
+        "rule": "#263038", "mods": "#8fb4ff", "accent": "#3be9b1", "accent_soft": "#ff8fd0",
+        "accent_dim": "#14473a", "band": "#2b1d3a", "title": "#d5f4b1", "title_glow": "#6a1048",
+        "hover": "#3a2433", "frame": "synthwave", "rain2": "#ff4fb0",
+    },
+    "Toxic": {   # acid lime headings, hot pink titles and code, skulls lime fading into pink
+        "bg": "#17191e", "bg2": "#1b232c", "bg3": "#2c333c", "field": "#0a0b0d", "trim": "#9a4a8a",
+        "trim_dim": "#3a1f36", "heading": "#c6ff3d", "text": "#b7ccd5", "dim": "#718492", "faint": "#4a5662",
+        "rule": "#263038", "mods": "#8fb4ff", "accent": "#ff3ea5", "accent_soft": "#c6ff3d",
+        "accent_dim": "#5a1238", "band": "#2a2030", "title": "#ff3ea5", "title_glow": "#5a1238",
+        "hover": "#3a2433", "frame": "toxic", "rain2": "#c6ff3d",
+    },
+    "Obsidian": {   # gloss-black frame (polished black, white highlights, plain skulls), greens on near-black
+        "bg": "#0b0b0e", "bg2": "#101014", "bg3": "#1b1b20", "field": "#050506", "trim": "#7a7e88",
+        "trim_dim": "#26272d", "heading": "#94b82e", "text": "#c4c8d0", "dim": "#7a7f8c", "faint": "#474a55",
+        "rule": "#1e1f24", "mods": "#8fb4ff", "accent": "#3be9b1", "accent_soft": "#a9d86a",
+        "accent_dim": "#103a30", "band": "#141519", "title": "#d5f4b1", "title_glow": "#2a2c33",
+        "hover": "#24252b", "frame": "obsidian",
+    },
+    "The Void": {   # black volcanic glass with a blue-purple-pink sheen, like an oil-slick weapon camo
+        "bg": "#0b0b0e", "bg2": "#101014", "bg3": "#1b1a21", "field": "#050506", "trim": "#6c5a8e",
+        "trim_dim": "#2a2236", "heading": "#b48cff", "text": "#c9c6d6", "dim": "#7d7a8c", "faint": "#4a4758",
+        "rule": "#1f1d26", "mods": "#8fb4ff", "accent": "#6a8cff", "accent_soft": "#c49bff",
+        "accent_dim": "#1c2450", "band": "#15131c", "title": "#e6dcff", "title_glow": "#3a2a5a",
+        "hover": "#26232e", "frame": "oilslick", "rain": "#6a8cff", "rain2": "#ff4fc8",
+    },
 }
 DEFAULT = "Grim Iron"
+RENAMED = {"Fuzz Synth": "Synthwave", "Fuzz Synthwave": "Synthwave", "Fuzz Obsidian": "Obsidian",
+           "Fuzz Toxic Duo": "Toxic", "Fuzz Toxic": "Toxic", "Oil Slick": "The Void"}      # old saved theme names -> current ones
+# Themes that bring their own frame art (assets/frames/<name>). Others use the game's frame.
+def frame_of(palette: dict) -> str:
+    f = palette.get("frame", "")   # a palette may also carry "rain"/"rain2" (its falling-code colours, used by
+    # the spoon and the falling-code banner) and "banner" (the Home banner it comes with: "matrix" for falling code; else the battle art)
+    return f if isinstance(f, str) and re.fullmatch(r"[a-z0-9_]+", f or "") else ""
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 

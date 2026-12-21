@@ -1119,5 +1119,174 @@ check("towns and hideouts are safe; combat areas aren't; no area yet counts as t
       auto.is_safe_area("Ziggurat Encampment") and auto.is_safe_area("Felled Hideout")
       and not auto.is_safe_area("The Azak Bog") and auto.is_safe_area(None))
 
+
+# --- 1.19: example background picture (original art) is shipped at 2× the banner size
+_bgp = os.path.join(os.path.dirname(HERE), "assets", "backgrounds", "example_ruins.png")
+with open(_bgp, "rb") as _f:
+    _hdr = _f.read(24)
+check("example banner picture ships as a 2824×300 PNG (halves exactly to the 150px banner)",
+      _hdr[:8] == b"\x89PNG\r\n\x1a\n" and int.from_bytes(_hdr[16:20], "big") == 2824
+      and int.from_bytes(_hdr[20:24], "big") == 300)
+
+
+# --- 1.20: Fuzz theme and its frame
+import advisor_themes as th20  # noqa: E402
+_fz = th20.THEMES.get("Fuzz", {})
+check("Fuzz theme: Steam friends-list colours and its own frame",
+      _fz.get("heading") == "#94b82e" and _fz.get("title") == "#d5f4b1" and _fz.get("text") == "#b7ccd5"
+      and th20.frame_of(_fz) == "fuzz" and th20.frame_of(th20.THEMES["Grim Iron"]) == "")
+_fd = os.path.join(os.path.dirname(HERE), "assets", "frames")
+check("the Fuzz frames have every piece the PoE2 frame has",
+      all(sorted(os.listdir(os.path.join(_fd, f_))) == sorted(os.listdir(os.path.join(_fd, "poe2")))
+          for f_ in ("fuzz", "synthwave", "toxic", "obsidian", "oilslick")))
+_fv = ("Synthwave", "Toxic", "Obsidian", "The Void")
+check("the pink Fuzz variants, each with a frame that exists",
+      all(v_ in th20.THEMES and os.path.isdir(os.path.join(_fd, th20.frame_of(th20.THEMES[v_]))) for v_ in _fv))
+check("Fuzz Synth / Fuzz Synthwave are now Synthwave, Oil Slick is The Void (old settings follow)",
+      th20.RENAMED["Fuzz Synth"] == "Synthwave" and th20.RENAMED["Fuzz Synthwave"] == "Synthwave"
+      and th20.RENAMED["Oil Slick"] == "The Void" and not {"Fuzz Synth", "Fuzz Synthwave", "Oil Slick"} & set(th20.THEMES))
+check("only Fuzz has the code skulls: the others use a plain-skull frame",
+      [n_ for n_, p_ in th20.THEMES.items() if th20.frame_of(p_) == "fuzz"] == ["Fuzz"]
+      and th20.frame_of(th20.THEMES["Synthwave"]) == "synthwave" and th20.frame_of(th20.THEMES["Toxic"]) == "toxic")
+check("Fuzz Toxic is now Toxic (old settings follow)", th20.RENAMED["Fuzz Toxic"] == "Toxic"
+      and th20.RENAMED["Fuzz Toxic Duo"] == "Toxic" and "Fuzz Toxic" not in th20.THEMES)
+import importlib.util as _ilu  # noqa: E402
+_sp = _ilu.spec_from_file_location("mff", os.path.join(os.path.dirname(HERE), "tools", "make_fuzz_frame.py"))
+_mf_src = open(_sp.origin, encoding="utf-8").read()
+_msgs = _re.findall(r'\("([0-9A-Z]+)", [0-9.]+, [0-9.]+, (?:True|False)\)', _mf_src)
+_glyphs = set(_re.findall(r'"([0-9A-Z])": \["', _mf_src))
+check("the top skull's hidden code ends in 1984, and every hidden character has a glyph",
+      '("1984", 0.5, 0.53, True)' in _mf_src and _msgs and all(set(m_) <= _glyphs for m_ in _msgs))
+check("Synthwave keeps Fuzz's lime title", th20.THEMES["Synthwave"]["title"] == th20.THEMES["Fuzz"]["title"])
+check("old theme names move to the current ones (Toxic Duo was folded into Toxic)",
+      th20.RENAMED["Fuzz Obsidian"] == "Obsidian" and "Fuzz Toxic Duo" not in th20.THEMES)
+check("only Fuzz opens on falling code; every other theme on the battle art",
+      [n_ for n_, p_ in th20.THEMES.items() if p_.get("banner") == "matrix"] == ["Fuzz"])
+_dbp = os.path.join(os.path.dirname(HERE), "assets", "backgrounds", "default_battle.png")
+with open(_dbp, "rb") as _f:
+    _hdr = _f.read(24)
+check("default battle banner ships as a 2824×300 PNG",
+      _hdr[:8] == b"\x89PNG\r\n\x1a\n" and int.from_bytes(_hdr[16:20], "big") == 2824
+      and int.from_bytes(_hdr[20:24], "big") == 300)
+import exile_advisor as _ea20  # noqa: E402
+check("Background picture choices: theme's own, battle, ruins, falling code, mine, none",
+      list(_ea20.BG_CHOICES) == ["theme", "example", "ruins", "matrix", "mine", "none"]
+      and _ea20.EXAMPLE_BG.endswith("default_battle.png") and _ea20.RUINS_BG.endswith("example_ruins.png"))
+
+
+# --- 1.20: Build Plan everywhere (real PoB 2 export layout), sweep totals, more Look it up
+import advisor_plan as pm20  # noqa: E402
+import advisor_owned as om20  # noqa: E402
+import advisor_filter as lf20  # noqa: E402
+import advisor_lookup as lk20  # noqa: E402
+import advisor_guide as gd20  # noqa: E402
+import base64 as _b64, zlib as _zl  # noqa: E402
+_x20 = open(os.path.join(HERE, "fixtures", "pob2_deadeye.xml"), encoding="utf-8").read()
+_g20 = pm20.guide_from_code(_b64.urlsafe_b64encode(_zl.compress(_x20.encode())).decode().rstrip("="))
+check("PoB 2 export: three loadouts, link ids dropped from titles, levels read from them",
+      [s_["title"] for s_ in _g20["stages"]] == ["Act 1-3", "Act 4-6", "Early maps lvl 70"]
+      and [s_["from_level"] for s_ in _g20["stages"]] == [1, 44, 70] and _g20["ascendancy"] == "Deadeye")
+_names20 = [g_["name"] for s_ in _g20["stages"][0]["skills"] for g_ in s_["gems"]]
+check("PoB 2 export: removed skill groups (item-granted Bow Shot) are skipped", "Bow Shot" not in _names20)
+check("persistent buffs (Herald of Thunder, Wind Dancer) count as Spirit gems",
+      pm20.resolve_gem("Herald of Thunder")[1] == "spirit" and pm20.resolve_gem("Wind Dancer")[1] == "spirit"
+      and pm20.resolve_gem("Lightning Arrow")[1] == "skill")
+check("guide items keep their stats and a clean base (Expert dropped)",
+      _g20["stages"][2]["items"]["Weapon 1"]["base"] == "Dualstring Bow"
+      and _g20["stages"][2]["items"]["Boots"]["stats"].get("move_speed"))
+_b20 = eng.Build(); _b20.level = 42
+_p20 = pm20.ensure(_b20); pm20.add_guide(_p20, _g20)
+_o20 = om20.ensure(_b20); om20.add_gem(_o20, "spirit", 8, 1)
+_uq20 = eng.parse_game_item("Item Class: Body Armours\nRarity: Unique\nThe Rabbit Hole\nRough Leather\n--------\n"
+                            "Evasion Rating: 210\n--------\nItem Level: 79\n--------\n+70 to maximum Life\n")
+_rb20 = eng.parse_game_item("Item Class: Bows\nRarity: Rare\nGrim Song\nExpert Dualstring Bow\n--------\n"
+                            "Item Level: 80\n--------\nAdds 5 to 120 Lightning Damage\n")
+check("“Your plan needs this”: a unique the guide wears later, and the guide's base for a slot",
+      pm20.item_needs(_p20, _b20, _uq20, 42) == ["Your plan uses this unique: Body Armour, from the “Act 4-6” stage"]
+      and pm20.item_needs(_p20, _b20, _rb20, 72) == ["Same base your plan uses for Weapon 1 (for now)"])
+_ir20 = eng.parse_game_item("Item Class: Rings\nRarity: Rare\nDoom Loop\nIron Ring\n--------\nItem Level: 40\n"
+                            "--------\n+20 to maximum Life\n")
+check("no plan line for items the plan doesn't use", pm20.item_needs(_p20, _b20, _ir20, 42) == [])
+check("uncut gems: which of the plan's skills this one can make",
+      pm20.gem_needs(_p20, _b20, "skill", 11, 42) == ["Lightning Arrow", "Gas Arrow"]
+      and pm20.gem_needs(_p20, _b20, "skill", 5, 42) == ["Lightning Arrow"]
+      and pm20.gem_needs(_p20, _b20, "spirit", 16, 42) == ["Herald of Thunder"])
+_gw20 = pm20.guide_weights(_p20, 72)
+check("guide weights: stats on 2+ of the guide's items are priorities", _gw20.get("life") == 1.0
+      and _gw20.get("move_speed") == 0.6)
+_b20.weights = {"life": 2.0, "move_speed": 0.1}
+_b20.level = 72
+_r20 = gd20.apply_guide_weights(_b20)
+_b20.level = 42
+check("guide weights raise, never lower", _b20.weights["life"] == 2.0 and _b20.weights["move_speed"] >= 0.6
+      and "life" not in _r20)
+gd20.GUIDE_WEIGHTS_ON = False
+_b20.weights = {"move_speed": 0.1}
+check("guide weights switch off in Settings", gd20.apply_guide_weights(_b20) == {} and _b20.weights["move_speed"] == 0.1)
+gd20.GUIDE_WEIGHTS_ON = True
+_n20 = pm20.level_news(_p20, _b20, _o20, 69, 70)
+check("level-up note: the next stage, then the new steps", _n20[0].startswith("Level 70: your guide's next stage")
+      and any("Wind Dancer" in n_ for n_ in _n20) and pm20.level_news(_p20, _b20, _o20, 50, 51) == [])
+_fw20 = pm20.filter_wants(_p20, _b20, _o20, 42)
+check("filter: the plan's uniques and bases", "Rough Leather" in _fw20["uniques"] and "Gold Ring" in _fw20["bases"])
+_pr20 = "\n".join(lf20.plan_rules({"uniques": ["Rough Leather"], "bases": ["Dualstring Bow"],
+                                   "gems": {"skill": 11, "spirit": 4}}))
+check("filter: plan rules are valid, uncut gems by ItemLevel, nothing for the lowest gem level",
+      not lf20.validate(_pr20) and 'BaseType "Uncut Skill Gem"' in _pr20 and "ItemLevel >= 11" in _pr20
+      and "Uncut Spirit Gem" not in _pr20)
+lf20.set_game("poe1")
+check("filter: no plan rules for PoE1", lf20.plan_rules({"uniques": ["X"]}) == [])
+lf20.set_game("poe2")
+_sw20 = om20.Sweep(); _sw20.start(om20.empty())
+_sw20.take(om20.empty(), "Item Class: Stackable Currency\nRarity: Currency\nExalted Orb\n--------\nStack Size: 12/20\n")
+_sw20.note_gear("Boots", 14.6, "Hypnotic Stride"); _sw20.note_gear("Boots", 9, "Worse Boots")
+check("stash sweep: currency is totalled, the best gear per slot is kept",
+      _sw20.currency == {"Exalted Orb": 12} and _sw20.gear == {"Boots": (15, "Hypnotic Stride")})
+check("runes aren't counted as currency (they go to What I have)",
+      om20.read_currency("Item Class: Stackable Currency\nRarity: Currency\nGlacial Rune\n--------\n") is None)
+check("Look it up: Breach, Delirium, Ritual, Expedition and Abyss explained",
+      all(k_ in lk20.MECHANICS and lk20.MECHANICS[k_]["sources"] for k_ in
+          ("breach", "delirium", "ritual", "expedition", "abyss")) and lk20.mechanic_for_area("Caer Tarth") == "ritual"
+      and lk20.mechanic_for_area("Freythorn") is None)
+check("Look it up: Act 5 and 6 bonuses and their quest items",
+      lk20.AREA_ACT["Blighted Crypt"] == 5 and lk20.AREA_ACT["Oriana's Dream"] == 6
+      and lk20.quest_item("gemcrust skull")[0] == "Gemcrust Skull")
+check("soul cores: searchable, each with a weapon and an armour use",
+      lk20.search("tacati")[0][0] == "soulcore" and lk20.soul_core("Tacati")[0] == "Soul Core of Tacati"
+      and all(len(v_) == 2 and all(v_) for v_ in lk20.SOUL_CORES.values()))
+
+_src20 = open(os.path.join(os.path.dirname(HERE), "exile_advisor.py"), encoding="utf-8").read()
+check("the mouse wheel can't change a dropdown (it scrolls Settings instead)",
+      'bind_class("TCombobox", ev, self._combo_wheel)' in _src20 and 'return "break"' in _src20)
+check("the banner's falling code is the spoon's (same class, characters and font)",
+      "self._banner_matrix = MatrixRain(" in _src20 and "MatrixRain.KANA + MatrixRain.PLAIN" not in _src20)
+check("banner says where to change the picture for 30 s at each start, until you change it",
+      "Change this picture: Settings → Background picture" in _src20 and "HINT_SECS = 30" in _src20
+      and 'self.settings.get("background", "theme") == "theme" and self._hint_showing()' in _src20)
+check("Grim Iron is the default theme and opens on the battle banner",
+      th20.DEFAULT == "Grim Iron" and th20.THEMES["Grim Iron"].get("banner", "example") == "example")
+check("closing leaves at once (no Tcl teardown with threads running: the 'alloc: invalid block' crash)",
+      "    root.mainloop()\n" in _src20 and "os._exit(0)" in _src20.split("    root.mainloop()\n")[-1])
+check("garbage is only collected on the window's thread (Tcl's 'alloc: invalid block' from other threads)",
+      "gc.disable()" in _src20 and "gc.collect()" in _src20)
+check("every main tab is a page that scrolls when it's taller than the window",
+      _src20.count("= self._scroll_tab(nb, ") == 12 and "self._size_scrollers()" in _src20)
+try:
+    from PIL import Image as _Im20
+    import numpy as _np20
+except ImportError:
+    _Im20 = None
+if _Im20 is not None:              # needs Pillow and numpy (not needed to run the tool)
+    def _lum20(f_):
+        a_ = _np20.array(_Im20.open(os.path.join(_fd, "fuzz", f_)).convert("RGBA")).astype(float)
+        return (0.299 * a_[..., 0] + 0.587 * a_[..., 1] + 0.114 * a_[..., 2])[a_[..., 3] > 128].mean()
+    def _seam20(sc_):
+        c_ = _np20.array(_Im20.open(os.path.join(_fd, "fuzz", f"frame_bl{sc_}.png")).convert("RGBA")).astype(int)
+        e_ = _np20.array(_Im20.open(os.path.join(_fd, "fuzz", f"edge_b{sc_}.png")).convert("RGBA")).astype(int)
+        return _np20.abs(c_[-e_.shape[0]:, -1, :3] - e_[:, 0, :3]).mean()
+    check("Fuzz frame: bottom corners about as dark as the top ones, with no step where they meet the edge",
+          _lum20("frame_bl@200.png") <= _lum20("frame_tl@200.png") + 4      # the bottom rail itself is a touch brighter
+          and _lum20("frame_br@200.png") <= _lum20("frame_tr@200.png") + 4
+          and all(_seam20(sc_) <= 6 for sc_ in ("", "@200", "@300")))
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

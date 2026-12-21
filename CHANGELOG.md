@@ -4,6 +4,77 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.20.0-beta] - 2026-12-20
+
+### Added
+- **Fuzz theme** (Settings → Theme): the Steam friends list's colours, sampled from a screenshot. Charcoal body
+  (#17191e), navy header (#1b232c, #263a43), gunmetal (#434953), in-game green headings (#94b82e), pale lime
+  titles (#d5f4b1), blue-grey text (#b7ccd5) and code-green accents (#3be9b1). It brings its own **frame**:
+  gunmetal and navy, with both skulls made of tiny green code digits (`tools/make_fuzz_frame.py`), with a few
+  easter eggs hidden in the code (the top skull's bottom row reads 1984). Its four corners are equally dark (the
+  bottom ones' cobwebs were catching more light than the rest of the frame). Switching themes swaps the frame
+  straight away, no restart.
+- **More themes:** **Synthwave** (pink headings, teal accents, purple trim, Fuzz's lime title) and **Toxic** (acid
+  lime headings, hot pink titles and accents), on a gloss-black frame whose skulls are lit the way the classic
+  frame lights its skull red: hot pink on Synthwave, an acid-lime glow with a pink rim on Toxic, melting into the
+  black metal. Only Fuzz has the code skulls. **Obsidian**: a gloss-black frame (polished black, white highlights, plain skulls) on
+  near-black. **The Void**: black glass with a blue, purple and pink sheen.
+- **New default banner: a sorcerer battle** (a lightning sorcerer against glowing-eyed skeletons, a horned knight
+  and ruins under an eclipse), with a soft shadow behind your character's name, on every theme but Fuzz (Grim
+  Iron is the default theme, and everyone starts 1.20 on it once). Fuzz opens on falling code. Until you pick another
+  picture, a small note in the banner's corner says where to change it for the first 30 seconds of each start. The spoon's falling code takes each theme's colours (Synthwave: teal and pink; Toxic: hot pink
+  and lime; The Void: blue and pink). Every picture is a pick in Settings → Background picture.
+- **Falling code banner:** Settings → Background picture → *Falling code (animated)*. The spoon's characters and
+  font, in your theme's code colours, but calmer for the short banner: every other column, slower, short trails
+  with gaps between them. It pauses while the window is hidden.
+
+- **Your Build Plan follows you around (PoE2):**
+  - **"Your plan needs this"** on the item popup when you Ctrl+C a unique your guide wears (now or at a later
+    stage) or a rare on the base it uses for a slot. Such an item is never tagged to vendor or salvage.
+  - **Uncut gems** say which of the guide's skills they can become.
+  - **Level-up notes:** when you level and the guide's next stage starts (or your second guide takes over, or a
+    new step opens), a slim note fades in at the top. Click it for the Build Plan.
+  - **Guide-weighted scoring:** stats on the guide's gear at your stage count for more in item verdicts (two
+    or more of its items = a priority). Weights are only raised, never lowered.
+  - **Loot filter highlights:** the guide's uniques (by base type), rares on its bases, and uncut skill or spirit
+    gems of the level its next skills need. Valid PoE2 filter syntax; nothing extra for PoE1.
+  - Settings → Build Plan switches each of these off; the filter one is on the Loot filter tab.
+- **Stash sweep totals:** a sweep now also counts the currency you Ctrl+C (orbs, shards, omens) and notices
+  gear that beats what you wear. Click Done for a card with what was counted, your currency (with its value
+  from GGG's hourly prices when that feed is on) and the best piece per slot.
+- **Look it up:** Breach, Delirium, Ritual, Expedition and Abyss explained in our own words (with sources);
+  Act 5 and Act 6 permanent bonuses (the Mysterious Vial, Gemcrust Skull, Books of Specialisation, Oriana and
+  Doryani); a soul core list (what each is for in a weapon and in armour, with a link for current numbers).
+  Ctrl+C a soul core in game and its card says what it's for, with an Add button for What I have.
+- **PoB 2 imports read real exports better:** loadout link ids in titles ("Act 1-3 {1}") are dropped,
+  item-granted skills you removed are skipped, and persistent buffs (Heralds, Wind Dancer, Ghost Dance) count
+  as Spirit gems, so the plan says to cut an Uncut *Spirit* Gem for them. Tested against an export laid out
+  exactly as Path of Building 2 saves it (`tests/fixtures/pob2_deadeye.xml`).
+
+### Changed
+- **Every tab scrolls when it needs to:** if a page is taller than the window (Home and Settings on a 1080p
+  screen, or anything on a laptop), a scroll bar appears and the mouse wheel scrolls it. When it all fits there's
+  no bar.
+- **✕ closes Exile Advisor now**, straight away.
+- **Fixed: "Fatal Error: alloc: invalid block".** Python's memory clean-up could run on the hotkey or download
+  thread and free a piece of the window there, which Tcl (the window library) can't survive. Clean-up now
+  only runs on the window's own thread, and closing saves everything and ends the program without tearing the
+  window down (where Tcl 9 crashed on Windows). Before, it hid the window and kept Python running in the background, so the
+  folder couldn't be deleted without Task Manager. To keep it running for the hotkeys, tick *Keep running in the
+  background when I press ✕* in Settings, or use the window's minimise button.
+- **Starting a copy from another folder takes over:** if an older copy is still running from somewhere else (say,
+  last version's folder in Downloads), it closes itself and the new one starts, instead of showing the old window.
+
+## [1.19.0-beta] - 2026-12-20
+
+### Added
+- **Home banner picture:** the Home tab opens with a banner showing your character, level and area over a picture.
+  It ships with an example (*ruins at dusk*, original art drawn by `tools/make_example_background.py`, no game art).
+  **Settings → Background picture** switches between the example, **your own picture** (PNG or GIF; with Pillow
+  installed also JPG/WebP, scaled to fill) and **None**. Your picture is copied into your data folder and included
+  in backups. A GGG wallpaper you downloaded yourself is fine for personal use: it stays on your PC and is never
+  shipped with the tool.
+
 ## [1.18.0-beta] - 2026-12-20
 
 ### Added

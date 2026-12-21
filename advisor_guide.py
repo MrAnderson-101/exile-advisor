@@ -389,7 +389,32 @@ def recompute_weights(build) -> dict:
         build.weights = eng.derive_weights(build, profile_w=profile_weights(p))
     else:
         build.weights = eng.derive_weights(build)
+    apply_guide_weights(build)
     return build.weights
+
+
+GUIDE_WEIGHTS_ON = True        # Settings → "Lean item scores toward my guide's gear"
+
+
+def apply_guide_weights(build) -> dict:
+    """Lean item scores toward what your Build Plan's guide wears at your level: a stat its gear has gets at
+    least that weight (1.0 when 2+ of its items have it, else 0.6). Never lowers a weight. Returns what was
+    raised, {stat: (old, new)}."""
+    plan = getattr(build, "plan", None)
+    if not GUIDE_WEIGHTS_ON or not plan or not plan.get("guides"):
+        return {}
+    try:
+        import advisor_plan as plan_mod
+        gw = plan_mod.guide_weights(plan, int(getattr(build, "level", 1) or 1))
+    except Exception:
+        return {}
+    raised = {}
+    for k, w in gw.items():
+        old = float(build.weights.get(k, 0) or 0)
+        if w > old:
+            build.weights[k] = w
+            raised[k] = (old, w)
+    return raised
 
 
 _SHORT = {"Life": "life", "Weapon DPS": "weapon damage", "Evasion (item)": "evasion", "Armour (item)": "armour",
