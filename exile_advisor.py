@@ -95,7 +95,7 @@ EXTRA_HOTKEYS = [
     ("move_hotkey", "", "Move overlays on / off", "move"),
     ("window_hotkey", "", "Show / hide the Exile Advisor window", "window"),
 ]
-VERSION = "1.20.0-beta"
+VERSION = "1.21.0-beta"
 INSTANCE_PORT = 47819           # a local-only port used to stop two copies running at once
 ERROR_LOG = os.path.join(APP_DIR, "error.log")
 # NeverSink's many versions live in my own folder, so the game's filter list only shows 'ExileAdvisor'
@@ -305,6 +305,8 @@ _PALETTE_MAP = {"bg": "BG", "bg2": "BG2", "bg3": "BG3", "field": "FIELD", "trim"
 
 RAIN_COLS = ()          # the theme's falling-code colours (the spoon and the banner); empty = the accent
 THEME_BANNER = "example"   # "example" = the default battle art
+FESTIVE = False            # the theme strings lights on the frame and pages (Christmas)
+XMAS_BULBS = ("#ff3b3b", "#ffd23f", "#3bd16f", "#3b9bff", "#ff8c2b", "#ff5ed1")   # big old-fashioned bulbs
 
 
 def apply_palette(pal: dict):
@@ -317,6 +319,7 @@ def apply_palette(pal: dict):
     COLORS["INFO"] = g["GOLD"]
     g["RAIN_COLS"] = tuple(c for c in (pal.get("rain") or g["MAGENTA"], pal.get("rain2")) if c)
     g["THEME_BANNER"] = pal.get("banner", "example")
+    g["FESTIVE"] = bool(pal.get("festive"))
 
 
 def pick_fonts(root):
@@ -347,12 +350,25 @@ def separator(parent, padx=12, pady=(8, 4)):
 ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 # One look per game: PoE2 = bronze with a blood-red stain on the skulls and corners, PoE1 = steel-blue with
 # silver. 'bronze' is the original frame (Settings → Classic bronze frame).
-FRAME_STYLES = ("poe2", "poe1", "bronze", "fuzz", "synthwave", "toxic", "obsidian", "oilslick")
+FRAME_STYLES = ("poe2", "poe1", "bronze", "fuzz", "synthwave", "toxic", "obsidian", "oilslick", "christmas")
 FRAME_DIR = os.path.join(ASSET_DIR, "frames", "poe2")
 EXAMPLE_BG = os.path.join(ASSET_DIR, "backgrounds", "default_battle.png")   # the default banner (see NOTICES)
 RUINS_BG = os.path.join(ASSET_DIR, "backgrounds", "example_ruins.png")      # original art, made by tools/
-BG_CHOICES = {"theme": "Theme's default (battle art; falling code for Fuzz)", "example": "Sorcerer battle", "ruins": "Ruins at dusk",
-              "matrix": "Falling code (animated)", "mine": "My own picture…", "none": "None"}
+BG_CHOICES = {"theme": "Theme's default (battle art; code for Fuzz; Christmas pictures for Christmas)",
+              "example": "Sorcerer battle", "ruins": "Ruins at dusk", "matrix": "Falling code (animated)",
+              "xmas": "Christmas pictures in falling snow (a different one each start)",
+              "snow": "Snowy night (animated)", "mine": "My own picture…", "none": "None"}
+# Christmas pictures, one picked at random each start; snow falls over them. The battle is the default banner.
+XMAS_BGS = [os.path.join(ASSET_DIR, "backgrounds", n) for n in ("xmas_cabin.png", "xmas_ruins.png")]
+_XMAS_PICK = []
+
+
+def xmas_picture():
+    """This run's Christmas banner picture (chosen once per start)."""
+    if not _XMAS_PICK:
+        have = [p for p in XMAS_BGS + [EXAMPLE_BG] if os.path.isfile(p)]
+        _XMAS_PICK.append(random.choice(have) if have else "")
+    return _XMAS_PICK[0]
 
 
 def set_frame_style(style):
@@ -362,6 +378,7 @@ def set_frame_style(style):
     FRAME_DIR = d if os.path.isdir(d) else ASSET_DIR
     _IMG.clear()
     _FRAME_META.clear()
+    _BULBS_OFF.clear()
 KEY = "#030201"                 # colour made fully transparent on Windows
 _IMG = {}
 # moulding profile, outside -> inside (dark iron)
@@ -542,7 +559,8 @@ class OrnateWindow:
         bh = self.body.winfo_reqheight()
         W = bw + 2 * m + L + R
         has_plate = "title_y0" in fm                # new art: the title plate is part of the top strip
-        TH = 0 if has_plate else px(TITLE_H)
+        photo = photo_frame()
+        TH = 0 if has_plate else (fm.get("title_band", px(TITLE_H)) if photo else px(TITLE_H))
         # leave room above the bottom edge for the bottom skull's dome (the body would cover it)
         dome = fm["crest_bottom"].get("dome", 0) if cb else 0
         # ...and for the web ornament inside both bottom corners (the body is opaque and would hide it)
@@ -563,7 +581,7 @@ class OrnateWindow:
         else:                                        # older art: draw a title bar
             ty0, ty1 = iy0, iy0 + TH
             tx0, tx1 = ix0, ix1
-            for i in range(TH):
+            for i in range(0 if photo else TH):
                 t = i / max(1, TH - 1)
                 glow = 0.85 * (1 - abs(t - 0.62) / 0.62) ** 1.4
                 c.create_line(ix0, ty0 + i, ix1, ty0 + i, fill=_mix(BG2, TITLE_GLOW, max(0.0, glow)))
@@ -573,7 +591,18 @@ class OrnateWindow:
         self._keep = []
         ims = {k: _img(f"{k}.png") for k in ("edge_t", "edge_b", "edge_l", "edge_r",
                                                "frame_tl", "frame_tr", "frame_bl", "frame_br")}
-        if all(ims.values()):
+        old_tw = getattr(self, "_twinkle", None)
+        if old_tw is not None:
+            old_tw.stop()
+            self._twinkle = None
+        if photo:
+            keep, lights = draw_photo_frame(c, W, x0, y0, x1, y1, m, tags=())
+            self._keep += keep or []
+            self.w._ea_images = self._keep
+            if lights:
+                self._twinkle = PhotoTwinkle(c, lights, tag="tw")
+            ct = cb = None
+        elif all(ims.values()):
             span_w, span_h = max(1, x1 - x0), max(1, y1 - y0)
             et, eb = ims["edge_t"].zoom(span_w, 1), ims["edge_b"].zoom(span_w, 1)
             el, er = ims["edge_l"].zoom(1, span_h), ims["edge_r"].zoom(1, span_h)
@@ -1909,6 +1938,321 @@ def _blend(c1, c2, t):
     return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(a, b))
 
 
+class _Both:
+    """Stop several animations as one."""
+    def __init__(self, *parts):
+        self.parts = parts
+
+    @property
+    def alive(self):
+        return any(p.alive for p in self.parts)
+
+    def stop(self):
+        for p in self.parts:
+            p.stop()
+
+
+class Snowfall:
+    """Gentle snow over a box on a canvas: small flakes of a few sizes, drifting side to side as they fall,
+    the big near ones faster than the small far ones. Items are tagged 'rain' (kept across banner refreshes)."""
+    TICK = 60
+
+    def __init__(self, canvas, box, count=None, on_top="", pause_when=None):
+        self.c, self.box, self.on_top, self.pause_when = canvas, box, on_top, pause_when
+        self.alive, self._job, self.t = True, None, 0
+        x0, y0, x1, y1 = box
+        n = count or max(30, int((x1 - x0) / 9))
+        self.flakes = []
+        for _ in range(n):
+            size = random.choice((1.2, 1.6, 1.6, 2.2, 2.2, 3.0))
+            x, y = random.uniform(x0, x1), random.uniform(y0, y1)
+            col = _blend("#ffffff", "#9fb4c8", 0.0 if size >= 2.2 else 0.35)
+            it = canvas.create_oval(x - size, y - size, x + size, y + size, fill=col, outline="",
+                                    tags=("rain", "snow"))
+            self.flakes.append({"it": it, "x": x, "y": y, "s": size, "v": 0.35 + size * 0.32,
+                                "ph": random.uniform(0, 6.28), "amp": random.uniform(0.2, 0.7)})
+        if on_top and canvas.find_withtag(on_top):
+            canvas.tag_raise(on_top)
+        self._job = canvas.after(self.TICK, self._step)
+
+    def _step(self):
+        self._job = None
+        if not self.alive:
+            return
+        c = self.c
+        try:
+            if not c.winfo_exists() or not c.find_withtag("snow"):
+                self.alive = False
+                return
+            if self.pause_when and self.pause_when():
+                self._job = c.after(400, self._step)
+                return
+            x0, y0, x1, y1 = self.box
+            self.t += 1
+            for f in self.flakes:
+                f["y"] += f["v"]
+                f["x"] += math.sin(self.t * 0.05 + f["ph"]) * f["amp"]
+                if f["y"] > y1 + 4:
+                    f["y"], f["x"] = y0 - 4, random.uniform(x0, x1)
+                s_ = f["s"]
+                c.coords(f["it"], f["x"] - s_, f["y"] - s_, f["x"] + s_, f["y"] + s_)
+            if self.on_top and c.find_withtag(self.on_top):
+                c.tag_raise(self.on_top)
+        except tk.TclError:
+            self.alive = False
+            return
+        self._job = c.after(self.TICK, self._step)
+
+    def stop(self):
+        self.alive = False
+        if self._job:
+            try:
+                self.c.after_cancel(self._job)
+            except (tk.TclError, ValueError):
+                pass
+            self._job = None
+
+
+_BULBS = {}
+
+
+def bulb_images():
+    """The Christmas bulbs at the size in use, cut from assets/lights/bulbs@<size>.png (no Pillow needed):
+    {(colour index, lit, angle index): PhotoImage}, plus 'cell' (px) and 'n' (colours). {} if missing."""
+    pct = _art_pct()
+    if pct in _BULBS:
+        return _BULBS[pct]
+    out = {}
+    try:
+        with open(os.path.join(ASSET_DIR, "lights", "bulbs.json"), encoding="utf-8") as f:
+            meta = json.load(f)
+        sheet = tk.PhotoImage(file=os.path.join(ASSET_DIR, "lights", f"bulbs@{pct}.png"))
+        nc, na = len(meta["colours"]), len(meta["angles"])
+        cell = sheet.width() // na
+        for ci in range(nc):
+            for li, lit in enumerate((True, False)):
+                for ai in range(na):
+                    im = tk.PhotoImage(width=cell, height=cell)
+                    x, y = ai * cell, (ci * 2 + li) * cell
+                    im.tk.call(im, "copy", sheet, "-from", x, y, x + cell, y + cell, "-to", 0, 0)
+                    out[(ci, lit, ai)] = im
+        out["cell"], out["n"], out["angles"] = cell, nc, meta["angles"]
+    except (OSError, ValueError, KeyError, tk.TclError, ZeroDivisionError):
+        out = {}
+    _BULBS[pct] = out
+    return out
+
+
+class BulbString:
+    """Real-looking Christmas lights: glass C9 bulbs in green sockets on a dark green cord. `cords` are
+    polylines (drawn smooth, with a thin highlight so the cord looks round); `bulbs` are (x, y, angle): the
+    point where the socket meets the cord and the way the bulb points (0 = up, 90 = right, in steps of 45).
+    The bulbs twinkle now and then, and one is a dud with a mind of its own."""
+    TICK = 600
+
+    def __init__(self, canvas, cords, bulbs, tag="lights", dud=True, start=0):
+        self.c, self.tag, self.alive, self.items, self._job = canvas, tag, True, [], None
+        imgs = bulb_images()
+        w = max(3, px(4))
+        for pts in cords:
+            if len(pts) >= 4:
+                canvas.create_line(*[v + max(1, w // 2) for v in pts], fill="#000000", width=w, smooth=True,
+                                   capstyle="round", stipple="gray50", tags=(tag,))        # its shadow
+                canvas.create_line(*pts, fill="#14302a", width=w, smooth=True, capstyle="round", tags=(tag,))
+                canvas.create_line(*[v - max(1, w // 4) for v in pts], fill="#2f5c4f", width=max(1, w // 3),
+                                   smooth=True, capstyle="round", tags=(tag,))          # light along its top
+        if not imgs:
+            self.imgs = None
+            return
+        self.imgs = imgs
+        cell, angles = imgs["cell"], imgs["angles"]
+        k = start
+        for (x, y, ang) in bulbs:
+            ai = min(range(len(angles)), key=lambda i: abs(((angles[i] - ang + 180) % 360) - 180))
+            a = math.radians(angles[ai])
+            # the socket's end sits 0.27 of a cell behind the cell's centre, along the bulb's direction
+            ox, oy = -math.sin(a) * cell * 0.27, math.cos(a) * cell * 0.27
+            ci = k % imgs["n"]
+            k += 1
+            it = canvas.create_image(x - ox, y - oy, image=imgs[(ci, True, ai)], tags=(tag,))
+            self.items.append({"it": it, "ci": ci, "ai": ai, "on": True})
+        self.dud = random.choice(self.items) if (dud and len(self.items) > 6) else None
+        self._job = canvas.after(self.TICK, self._tick)
+
+    def _set(self, b, on):
+        b["on"] = on
+        self.c.itemconfigure(b["it"], image=self.imgs[(b["ci"], on, b["ai"])])
+
+    def _tick(self):
+        self._job = None
+        if not self.alive:
+            return
+        try:
+            if not self.c.winfo_exists() or not self.c.find_withtag(self.tag):
+                self.alive = False
+                return
+            if self.c.winfo_ismapped():
+                for b in self.items:
+                    if b is self.dud:
+                        continue
+                    if not b["on"]:
+                        self._set(b, True)
+                    elif random.random() < 0.06:
+                        self._set(b, False)
+                if self.dud is not None:
+                    self._set(self.dud, random.random() < 0.4)
+        except tk.TclError:
+            self.alive = False
+            return
+        self._job = self.c.after(random.choice((160, 300, 600, 900)) if self.dud else self.TICK, self._tick)
+
+    def stop(self):
+        self.alive = False
+        if self._job:
+            try:
+                self.c.after_cancel(self._job)
+            except (tk.TclError, ValueError):
+                pass
+            self._job = None
+
+
+def wrap_rail(a0, a1, near, far, period, horizontal, outward, tilts=(-30, 30)):
+    """A cord wound round a rail of the frame, running from a0 to a1 along it. `near`..`far` is the rail's
+    depth (far = just inside its outer edge). Each turn, the cord comes out from behind the rail at the outer
+    edge, where a bulb is plugged in (pointing `outward`, tilted a little one way, then the other), crosses
+    the front of the rail on a slant and tucks behind its inner edge. The part behind the rail isn't drawn.
+    Returns (cords, bulbs)."""
+    cords, bulbs = [], []
+    n = max(1, int((a1 - a0) // period))
+    step = (a1 - a0) / n
+    side = 1 if far > near else -1          # +1: the outer edge is further along the axis than the inner one
+    depth = far - near
+    for i in range(n + 1):
+        s0 = a0 + i * step
+        tilt = tilts[i % len(tilts)]
+        bx, by = (s0, far) if horizontal else (far, s0)
+        bulbs.append((bx, by, (outward + tilt) % 360))
+        if i == n:
+            break
+        pts = [(s0 - step * 0.06, far - side * depth * 0.06),          # out from behind the outer edge ...
+               (s0, far),                                               # ... past the bulb's socket ...
+               (s0 + step * 0.40, near + depth * 0.48),                 # ... across the front on a slant ...
+               (s0 + step * 0.78, near + side * depth * 0.06),          # ... to the inner edge ...
+               (s0 + step * 0.86, near - side * depth * 0.02)]          # ... and round behind it
+        coords = []
+        for (u, v) in pts:
+            coords += [u, v] if horizontal else [v, u]
+        cords.append(coords)
+    return cords, bulbs
+
+
+def swag(x0, x1, y, period, sag, outward=180, tilts=(-35, 0, 35, 0)):
+    """A string of lights hung in loops between hooks along y, from x0 to x1: the cord dips `sag` between
+    hooks, and bulbs hang off it, mostly pointing down. Returns (cords, bulbs)."""
+    n = max(1, int((x1 - x0) // period))
+    step = (x1 - x0) / n
+    coords, bulbs, k = [], [], 0
+    for i in range(n):
+        for j in range(9):
+            t = j / 8
+            coords += [x0 + (i + t) * step, y + sag * 4 * t * (1 - t)]
+        for t in (0.25, 0.5, 0.75):
+            bulbs.append((x0 + (i + t) * step, y + sag * 4 * t * (1 - t), (outward + tilts[k % len(tilts)]) % 360))
+            k += 1
+    return [coords], bulbs
+
+
+class LightString:
+    """Old-fashioned Christmas lights strung along lines on a canvas: a dark green wire that sags between
+    bulbs, big coloured bulbs with a soft glow, and a slow twinkle. One bulb is a dud that flickers on its
+    own schedule, because there's always one. Items carry `tag`; stop() ends the twinkle."""
+    TICK = 520
+
+    def __init__(self, canvas, runs, spacing, size, tag="lights", glow_bg=None, dud=True, start=0):
+        self.c, self.tag, self.alive, self.bulbs, self._job = canvas, tag, True, [], None
+        bg = glow_bg or BG
+        r = max(2, size)
+        k = start
+        for (x0, y0, x1, y1) in runs:
+            length = max(1.0, ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5)
+            n = max(1, int(length // spacing))
+            dx, dy = (x1 - x0) / length, (y1 - y0) / length
+            nx, ny = -dy, dx                                  # bulbs hang to this side of the wire
+            if ny < 0 or (ny == 0 and nx < 0):
+                nx, ny = -nx, -ny
+            pts = []
+            for i in range(n + 1):
+                t = i / n
+                px_, py_ = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
+                pts.append((px_, py_))
+            # the wire, sagging a little between bulbs
+            wire = []
+            for i, (ax, ay) in enumerate(pts):
+                wire += [ax, ay]
+                if i < len(pts) - 1:
+                    bx, by = pts[i + 1]
+                    wire += [(ax + bx) / 2 + nx * r * 0.9, (ay + by) / 2 + ny * r * 0.9]
+            if len(wire) >= 4:
+                canvas.create_line(*wire, fill="#0d2a16", width=max(1, r // 2), smooth=True, tags=(tag,))
+            for (ax, ay) in pts[1:-1] if n > 1 else pts:
+                col = XMAS_BULBS[k % len(XMAS_BULBS)]
+                k += 1
+                cx, cy = ax + nx * r * 1.3, ay + ny * r * 1.3
+                halo = canvas.create_oval(cx - r * 2.3, cy - r * 2.3, cx + r * 2.3, cy + r * 2.3,
+                                          fill=_blend(col, bg, 0.72), outline="", tags=(tag,))
+                bulb = canvas.create_oval(cx - r * 0.75, cy - r, cx + r * 0.75, cy + r, fill=col,
+                                          outline=_blend(col, "#000000", 0.45), tags=(tag,))
+                shine = canvas.create_oval(cx - r * 0.35, cy - r * 0.6, cx - r * 0.05, cy - r * 0.15,
+                                           fill=_blend(col, "#ffffff", 0.6), outline="", tags=(tag,))
+                canvas.create_rectangle(ax + nx * r * 0.2 - r * 0.3, ay + ny * r * 0.2 - r * 0.3,
+                                        ax + nx * r * 0.2 + r * 0.3, ay + ny * r * 0.2 + r * 0.3,
+                                        fill="#1a3a22", outline="", tags=(tag,))       # the socket
+                self.bulbs.append({"col": col, "halo": halo, "bulb": bulb, "shine": shine, "on": True,
+                                   "dim": _blend(col, "#000000", 0.55), "dimhalo": _blend(col, bg, 0.93)})
+        self.dud = random.choice(self.bulbs) if (dud and len(self.bulbs) > 6) else None
+        self._job = canvas.after(self.TICK, self._tick)
+
+    def _set(self, b, on):
+        b["on"] = on
+        c = self.c
+        c.itemconfigure(b["bulb"], fill=b["col"] if on else b["dim"])
+        c.itemconfigure(b["halo"], fill=_blend(b["col"], BG, 0.72) if on else b["dimhalo"])
+        c.itemconfigure(b["shine"], state="normal" if on else "hidden")
+
+    def _tick(self):
+        self._job = None
+        if not self.alive:
+            return
+        try:
+            if not self.c.winfo_exists() or not self.c.find_withtag(self.tag):
+                self.alive = False
+                return
+            if self.c.winfo_ismapped():
+                for b in self.bulbs:
+                    if b is self.dud:
+                        continue
+                    if not b["on"]:
+                        self._set(b, True)
+                    elif random.random() < 0.09:
+                        self._set(b, False)              # a twinkle: off for one beat
+                if self.dud is not None:
+                    self._set(self.dud, random.random() < 0.35)
+        except tk.TclError:
+            self.alive = False
+            return
+        self._job = self.c.after(self.TICK if self.dud is None else random.choice((140, 260, 520, 900)),
+                                 self._tick)
+
+    def stop(self):
+        self.alive = False
+        if self._job:
+            try:
+                self.c.after_cancel(self._job)
+            except (tk.TclError, ValueError):
+                pass
+            self._job = None
+
+
 class MatrixRain:
     """There is no spoon. Falling code drawn on `canvas` inside `box` (x0, y0, x1, y1), in the theme's accent
     colour, until you click it. The code sits just above the item tagged `above` (the window's dark background),
@@ -2032,6 +2376,178 @@ class MatrixRain:
             self.on_stop()
 
 
+def _tile_img(src, w, h, end=False):
+    """`src` repeated to fill w x h (Tk tiles a copy into a bigger area by itself). With end=True the
+    copies line up with the right-hand end instead of the left, so that end joins its neighbour cleanly."""
+    w, h = max(1, int(w)), max(1, int(h))
+    out = tk.PhotoImage(width=w, height=h)
+    sw = src.width()
+    off = (-w) % sw if end else 0
+    if off:
+        tmp = tk.PhotoImage(width=w + off, height=h)
+        tmp.tk.call(tmp, "copy", src, "-to", 0, 0, w + off, h)
+        out.tk.call(out, "copy", tmp, "-from", off, 0, off + w, h, "-to", 0, 0)
+    else:
+        out.tk.call(out, "copy", src, "-to", 0, 0, w, h)
+    return out, off
+
+
+_BULBS_OFF = {}
+
+
+def _bulbs_off_sheet():
+    pct = _art_pct()
+    if pct not in _BULBS_OFF:
+        try:
+            _BULBS_OFF[pct] = tk.PhotoImage(file=_art_file("bulbs_col.png"))
+        except (tk.TclError, OSError):
+            _BULBS_OFF[pct] = None
+    return _BULBS_OFF[pct]
+
+
+def draw_photo_frame(c, W, x0, y0, x1, y1, m, tags="frame"):
+    """The photo frame (the Christmas one): corner and skull pieces cut from one picture, with sections of
+    rail between them that repeat to fit the window. Returns (images to keep, bulbs that can twinkle)."""
+    fm = frame_metrics()
+    names = ("frame_tl", "frame_tr", "frame_bl", "frame_br", "crest_top", "crest_bottom",
+             "edge_t", "edge_t2", "edge_b", "edge_b2", "edge_l", "edge_r")
+    ims = {n: _img(f"{n}.png") for n in names}
+    if not all(ims.values()):
+        return None, []
+    tl, tr, bl, br, ct, cb = (ims[n] for n in names[:6])
+    L0, T0, R1, B1 = x0 - m, y0 - m, x1 + m, y1 + m
+    mid = W // 2
+    cta, cba = fm["crest_top"], fm["crest_bottom"]
+    places = {                                         # piece -> top-left corner on the canvas
+        "frame_tl": (L0, T0), "frame_tr": (R1 - tr.width(), T0),
+        "frame_bl": (L0, B1 - bl.height()), "frame_br": (R1 - br.width(), B1 - br.height()),
+        "crest_top": (mid - cta["anchor_x"], y0 - cta["anchor_y"]),
+        "crest_bottom": (mid - cba["anchor_x"], y1 - cba["anchor_y"]),
+    }
+    covers = [(x, y, x + ims[n].width(), y + ims[n].height()) for n, (x, y) in places.items()]
+    et, et2, eb, eb2, el, er = (ims[n] for n in names[6:])
+    runs = [  # name, x, y, w, h, line up with the far end
+        ("edge_t", L0 + tl.width(), T0, mid - L0 - tl.width(), et.height(), False),
+        ("edge_t2", mid, T0, R1 - tr.width() - mid, et2.height(), True),
+        ("edge_b", L0 + bl.width(), B1 - eb.height(), mid - L0 - bl.width(), eb.height(), False),
+        ("edge_b2", mid, B1 - eb2.height(), R1 - br.width() - mid, eb2.height(), True),
+        ("edge_l", L0, T0 + tl.height(), el.width(), B1 - bl.height() - T0 - tl.height() + px(12), False),
+        ("edge_r", R1 - er.width(), T0 + tr.height(), er.width(), B1 - br.height() - T0 - tr.height() + px(12), False),
+    ]
+    keep, lights = [], []
+    bulbs = _FRAME_META.get("bulbs", {}).get(str(_art_pct()), {})
+
+    def hidden(bx, by, bw, bh):
+        return any(bx < c1 and bx + bw > c0 and by < d1 and by + bh > d0 for c0, d0, c1, d1 in covers)
+    for name, x, y, w, h, end in runs:
+        if w <= 0 or h <= 0:
+            continue
+        src = ims[name]
+        img, off = _tile_img(src, w, h, end and name in ("edge_t2", "edge_b2"))
+        keep.append(img)
+        c.create_image(x, y, image=img, anchor="nw", tags=tags)
+        horiz = name in ("edge_t", "edge_t2", "edge_b", "edge_b2")
+        P = src.width() if horiz else src.height()
+        span = w if horiz else h
+        for bx, by, bw, bh, sx in bulbs.get(name, []):
+            k = 0
+            while True:
+                pos = (bx if horiz else by) - off + k * P
+                k += 1
+                if pos + (bw if horiz else bh) > span:
+                    break
+                if pos < 0:
+                    continue
+                gx, gy = (x + pos, y + by) if horiz else (x + bx, y + pos)
+                if not hidden(gx, gy, bw, bh):
+                    lights.append((gx, gy, bw, bh, sx))
+    for n, (x, y) in places.items():
+        c.create_image(x, y, image=ims[n], anchor="nw", tags=tags)
+        for bx, by, bw, bh, sx in bulbs.get(n, []):
+            lights.append((x + bx, y + by, bw, bh, sx))
+    # mix the colours up: the picture repeats, but its bulbs don't all keep their colour. Each bulb gets a
+    # colour of its own, never the same as the one before it, laid over it from the sheet of colours.
+    sheet, rh = _bulbs_off_sheet(), _FRAME_META.get("bulb_row", {}).get(str(_art_pct()), 0)
+    ncol = len(_FRAME_META.get("colours", []))
+    if sheet and rh and ncol:
+        rnd, last = random.Random(), -1
+        for gx, gy, bw, bh, sx in lights:
+            ci = rnd.choice([i for i in range(ncol) if i != last])
+            last = ci
+            im = tk.PhotoImage(width=bw, height=bh)
+            try:
+                im.tk.call(im, "copy", sheet, "-from", sx, ci * rh, sx + bw, ci * rh + bh, "-to", 0, 0)
+            except tk.TclError:
+                continue
+            keep.append(im)
+            c.create_image(gx, gy, image=im, anchor="nw", tags=tags)
+    return keep, lights
+
+
+class PhotoTwinkle:
+    """Makes the bulbs in the photo frame twinkle: now and then a few dim for a moment (their unlit picture
+    is laid over them), and one dud keeps flickering."""
+    TICK = 650
+
+    def __init__(self, c, lights, tag="frame"):
+        self.c, self.alive, self._job = c, True, None
+        sheet = _bulbs_off_sheet()
+        self.items, self._imgs = [], []
+        if not sheet or not lights:
+            self.alive = False
+            return
+        off = len(_FRAME_META.get("colours", [])) * _FRAME_META.get("bulb_row", {}).get(str(_art_pct()), 0)
+        for x, y, w, h, sx in lights:
+            im = tk.PhotoImage(width=w, height=h)
+            try:
+                im.tk.call(im, "copy", sheet, "-from", sx, off, sx + w, off + h, "-to", 0, 0)
+            except tk.TclError:
+                continue
+            self._imgs.append(im)
+            self.items.append(c.create_image(x, y, image=im, anchor="nw", state="hidden", tags=(tag, "twinkle")))
+        rnd = random.Random(len(self.items))
+        self.dud = rnd.randrange(len(self.items)) if self.items else -1
+        self.off = {}
+        self._rnd = rnd
+        self._job = c.after(self.TICK, self._tick)
+
+    def _tick(self):
+        self._job = None
+        if not self.alive:
+            return
+        try:
+            r = self._rnd
+            for i in list(self.off):
+                self.off[i] -= 1
+                if self.off[i] <= 0:
+                    del self.off[i]
+                    self.c.itemconfigure(self.items[i], state="hidden")
+            if r.random() < 0.55 and len(self.off) < 3:
+                i = r.randrange(len(self.items))
+                if i != self.dud and i not in self.off:
+                    self.off[i] = r.randint(1, 3)
+                    self.c.itemconfigure(self.items[i], state="normal")
+            if self.dud >= 0:
+                self.c.itemconfigure(self.items[self.dud], state="normal" if r.random() < 0.45 else "hidden")
+            self._job = self.c.after(self.TICK, self._tick)
+        except tk.TclError:
+            self.alive = False
+
+    def stop(self):
+        self.alive = False
+        if self._job:
+            try:
+                self.c.after_cancel(self._job)
+            except (tk.TclError, ValueError):
+                pass
+            self._job = None
+
+
+def photo_frame():
+    frame_metrics()
+    return bool(_FRAME_META.get("tile"))
+
+
 class MainFrame:
     """The main window wrapped in the same frame art as the overlays: corners, edges, the skull crests and
     the title plate, redrawn to fit whenever the window is resized. Widgets go in .inner."""
@@ -2091,7 +2607,8 @@ class MainFrame:
         ct, cb = _img("crest_top.png"), _img("crest_bottom.png")
         top = max(m, fm["crest_top"]["anchor_y"] if ct else m)
         bot = max(m, (cb.height() - fm["crest_bottom"]["anchor_y"]) if cb else m)
-        return 2 * m + L + R + px(16), top + T + px(6) + self._bottom_room(fm, cb) + B + bot
+        return (2 * m + L + R + px(16),
+                top + T + fm.get("title_band", 0) + px(6) + self._bottom_room(fm, cb) + B + bot)
 
     def _bottom_room(self, fm, cb):
         dome = fm["crest_bottom"].get("dome", 0) if cb else 0
@@ -2148,6 +2665,42 @@ class MainFrame:
             c.tag_bind("spoon", "<Leave>", lambda e: self._spoon_hover(False))
             c.tag_bind("spoon", "<ButtonRelease-1>", lambda e: self.no_spoon())
         return x - 4 * k
+
+    def _frame_lights(self, c, W, x0, y0, x1, y1, m, ct, cta, cb, cba):
+        """Christmas: a string of real-looking bulbs wound round the frame's outer rail, between the corner
+        pieces, leaving the two skulls clear. Bulbs hang off the cord where it comes round the outer edge:
+        pointing up off the top, down off the bottom, and hanging down along the sides (there's no room
+        outside those)."""
+        fm = frame_metrics()
+        corner, per = fm.get("corner", px(120)), px(46)
+        gap = px(8)
+        cords, bulbs = [], []
+
+        def add(res):
+            cords.extend(res[0])
+            bulbs.extend(res[1])
+        top_far, top_near = y0 - m + px(5), y0 + fm.get("title_y0", px(10)) - px(1)
+        bot_far, bot_near = y1 + m - px(5), y1 - fm.get("side_b", px(8)) + px(1)
+        lx0, lx1 = x0 - m + corner * 0.75, x1 + m - corner * 0.75
+        tops = [(lx0, lx1)]
+        if ct:
+            c0, c1 = W // 2 - cta["anchor_x"] - gap, W // 2 - cta["anchor_x"] + ct.width() + gap
+            tops = [(lx0, c0), (c1, lx1)]
+        for a0, a1 in tops:
+            if a1 - a0 > per:
+                add(wrap_rail(a0, a1, top_near, top_far, per, True, 0))
+        bots = [(lx0, lx1)]
+        if cb:
+            c0, c1 = W // 2 - cba["anchor_x"] - gap, W // 2 - cba["anchor_x"] + cb.width() + gap
+            bots = [(lx0, c0), (c1, lx1)]
+        for a0, a1 in bots:
+            if a1 - a0 > per:
+                add(wrap_rail(a0, a1, bot_near, bot_far, per, True, 180))
+        ly0, ly1 = y0 - m + corner * 0.75, y1 + m - corner * 0.75
+        if ly1 - ly0 > per:
+            add(wrap_rail(ly0, ly1, x0 + fm.get("side_l", px(8)), x0 - m + px(5), per, False, 180, tilts=(0, -45)))
+            add(wrap_rail(ly0, ly1, x1 - fm.get("side_r", px(8)), x1 + m - px(5), per, False, 180, tilts=(0, 45)))
+        return BulbString(c, cords, bulbs, tag="frame")
 
     def _spoon_hover(self, on):
         """Light the spoon and show its line in the title plate, where messages go (no redraw, so no flicker)."""
@@ -2207,7 +2760,18 @@ class MainFrame:
         ims = {k: _img(f"{k}.png") for k in ("edge_t", "edge_b", "edge_l", "edge_r",
                                                "frame_tl", "frame_tr", "frame_bl", "frame_br")}
         self._keep = []
-        if all(ims.values()):
+        old_tw = getattr(self, "_twinkle", None)
+        if old_tw is not None:
+            old_tw.stop()
+        self._twinkle = None
+        photo = photo_frame()
+        if photo:
+            keep, lights = draw_photo_frame(c, W, x0, y0, x1, y1, m)
+            self._keep = keep or []
+            if lights:
+                self._twinkle = PhotoTwinkle(c, lights)
+            ct = cb = None                                    # the skulls are part of the picture
+        elif all(ims.values()):
             sw, sh = max(1, x1 - x0), max(1, y1 - y0)
             et, eb = ims["edge_t"].zoom(sw, 1), ims["edge_b"].zoom(sw, 1)
             el, er = ims["edge_l"].zoom(1, sh), ims["edge_r"].zoom(1, sh)
@@ -2227,7 +2791,16 @@ class MainFrame:
             c.create_image(W // 2 - cta["anchor_x"], y0 - cta["anchor_y"], image=ct, anchor="nw", tags="frame")
         if cb:
             c.create_image(W // 2 - cba["anchor_x"], y1 - cba["anchor_y"], image=cb, anchor="nw", tags="frame")
-        if "title_y0" in fm:
+        old = getattr(self, "_lights", None)
+        if old is not None:
+            old.stop()
+        self._lights = None
+        if FESTIVE and not photo:
+            self._lights = self._frame_lights(c, W, x0, y0, x1, y1, m, ct, cta, cb, cba)
+        band = fm.get("title_band", 0)
+        if band:                                      # title sits just inside the opening, under the bulbs
+            ty, tx0, tx1 = iy0 + band // 2, ix0, ix1
+        elif "title_y0" in fm:
             ty = y0 + (fm["title_y0"] + fm["title_y1"]) // 2
             tx0, tx1 = x0 + fm["title_x_l"], x1 - fm["title_x_r"]
         else:
@@ -2246,7 +2819,10 @@ class MainFrame:
         self._plate = (right, ty, tx0 + px(12) + tkfont.Font(family=F, size=14, weight="bold").measure(self.title)
                        + px(30), msg, col, bool(self.status))
         self._plate_text(getattr(self, "_spoon_hot", False))
-        self._title_bottom = iy0
+        self._title_bottom = iy0 + band
+        if band:
+            c.create_line(ix0 + px(10), iy0 + band - px(3), ix1 - px(10), iy0 + band - px(3),
+                          fill=_blend(BRONZE, BG, 0.55), tags="frame")
         room = self._bottom_room(fm, cb)
         if self.frameless:                     # resize grip, just inside the corner web
             gx, gy = ix1 - fm.get("web_w", 0) - px(6), iy1 - px(5)
@@ -2258,8 +2834,8 @@ class MainFrame:
                 c.create_line(gx - d, gy, gx, gy - d, fill=BRONZE, width=max(1, px(1.5)), tags=("frame", "grip"))
             c.tag_bind("grip", "<Enter>", lambda e: c.configure(cursor="size_nw_se"))
             c.tag_bind("grip", "<Leave>", lambda e: c.configure(cursor=""))
-        self._interior = (ix0, iy0, ix1, iy1)
-        cx0, cy0 = ix0 + px(8), iy0 + px(6)
+        self._interior = (ix0, iy0 + band, ix1, iy1)
+        cx0, cy0 = ix0 + px(8), iy0 + band + px(6)
         c.coords(self.win, cx0, cy0)
         c.itemconfigure(self.win, width=max(10, ix1 - px(8) - cx0), height=max(10, iy1 - room - cy0))
         c.tag_lower("frame")
@@ -3212,7 +3788,48 @@ class App:
                     return os.path.join(APP_DIR, n)
         if pick == "ruins" and os.path.isfile(RUINS_BG):
             return RUINS_BG
+        if pick == "xmas" and xmas_picture():
+            return xmas_picture()
         return EXAMPLE_BG if os.path.isfile(EXAMPLE_BG) else ""
+
+    # Christmas: lines that take turns in the banner's corner. A few nod to two holiday films: a kid with his
+    # heart set on a BB gun, and a dad who covers his house in far too many lights. Our own words.
+    XMAS_LINES = (
+        "Merry Christmas, Exile. The Beast can wait till the 26th.",
+        "Careful with that bow, kid. You'll put an eye out.",
+        "Every bulb on this frame works. Well, all but one.",
+        "Twenty-five thousand lights, give or take a few.",
+        "It's a major upgrade! Must be from Wraeclast.",
+        "No orbs in my stocking. Just a Scroll of Wisdom.",
+        "Fragile. Must be a Soul Core.",
+        "Peace on earth, and capped resistances.",
+    )
+
+    def _xmas_line(self, cv, x, y):
+        """One of XMAS_LINES in the banner's corner; the next one comes along every 15 seconds."""
+        i = getattr(self, "_xmas_i", None)
+        if i is None:
+            i = self._xmas_i = random.randrange(len(self.XMAS_LINES))
+        cv.delete("xmas")
+        text = self.XMAS_LINES[i % len(self.XMAS_LINES)]
+        hf = (F, 10, "italic")
+        for dx, dy in ((1, 1), (-1, 1), (1, -1), (-1, -1), (2, 2)):
+            cv.create_text(x + dx, y + dy, text=text, anchor="se", fill="#000000", font=hf, tags=("label", "xmas"))
+        cv.create_text(x, y, text=text, anchor="se", fill=TITLE_COL, font=hf, tags=("label", "xmas"))
+        if not getattr(self, "_xmas_job", None):
+            def nxt():
+                self._xmas_job = None
+                if not FESTIVE:
+                    return
+                self._xmas_i = (self._xmas_i or 0) + 1
+                try:
+                    if cv.winfo_exists() and not cv.find_withtag("hint"):
+                        self._xmas_line(cv, x, y)
+                    else:
+                        self._xmas_job = self.root.after(15000, nxt)
+                except tk.TclError:
+                    pass
+            self._xmas_job = self.root.after(15000, nxt)
 
     HINT_SECS = 30
 
@@ -3229,6 +3846,8 @@ class App:
         try:
             if cv is not None and cv.winfo_exists():
                 cv.delete("hint")
+                if FESTIVE:
+                    self._draw_banner()
         except tk.TclError:
             pass
 
@@ -3239,25 +3858,33 @@ class App:
         bd = int(cv.cget("highlightthickness") or 0)
         w, h = max(1, cv.winfo_width() - 2 * bd), max(1, cv.winfo_height() - 2 * bd)
         path = self._banner_source()
-        if self._bg_pick() == "matrix" and getattr(self, "_rain_on", None) == (cv, w, h):
-            for it in cv.find_all():                      # keep the falling code, redraw only the labels
+        pick = self._bg_pick()
+        live = pick in ("matrix", "snow", "xmas")         # animated banners: kept running across refreshes
+        if live and getattr(self, "_rain_on", None) == (cv, w, h, pick):
+            for it in cv.find_all():                      # keep the animation, redraw only the labels
                 if "rain" not in cv.gettags(it):
                     cv.delete(it)
         else:
             cv.delete("all")
-        if self._bg_pick() == "matrix":
+        if pick == "matrix":
             self._banner_rain(cv, bd, w, h)
             path = ""
+        elif pick == "snow":
+            self._banner_snow(cv, bd, w, h)
+            path = ""
+        elif pick == "xmas":
+            self._banner_flakes(cv, bd, w, h)
         else:
             self._stop_banner_rain()
-        if not path and self._bg_pick() != "matrix":
+        if not path and not live:
             return
         try:
             self._banner_img = self._fit_picture(path, w, h) if path else None
         except Exception:
             self._banner_img = None
         if self._banner_img is not None:
-            cv.create_image(bd + w // 2, bd + h // 2, image=self._banner_img, anchor="center")
+            pic = cv.create_image(bd + w // 2, bd + h // 2, image=self._banner_img, anchor="center")
+            cv.tag_lower(pic)                         # under the falling snow, if any
         # your character, bottom left, on a dark band so it reads on any picture
         b = self.build
         name = self.settings.get("current_char") or (b.name if b and self._gear_count() else "")
@@ -3275,7 +3902,10 @@ class App:
         shadowed(x, y, title, GOLD, (F, 15, "bold"))
         # where to change the picture: small, bottom right, on its own dark backing. Shown for the first
         # 30 seconds the banner is on screen at each start, until you change the picture in Settings.
-        if self.settings.get("background", "theme") == "theme" and self._hint_showing():
+        hint_on = self.settings.get("background", "theme") == "theme" and self._hint_showing()
+        if FESTIVE and not hint_on:
+            self._xmas_line(cv, bd + w - px(10), bd + h - px(9))
+        if hint_on:
             hint = "Change this picture: Settings → Background picture"
             hf = (F, 9, "italic")
             hw = tkfont.Font(font=hf).measure(hint)
@@ -3298,16 +3928,116 @@ class App:
             r.on_stop = None
             r.stop()
         self._banner_matrix = None
+        for a in ("_banner_snowfall", "_banner_lights"):
+            o = getattr(self, a, None)
+            if o is not None:
+                o.stop()
+            setattr(self, a, None)
         self._rain_on = None
+
+    def _banner_flakes(self, cv, bd, w, h):
+        """Snow falling over a picture banner (the Christmas pictures)."""
+        sf = getattr(self, "_banner_snowfall", None)
+        if sf is not None and sf.alive and getattr(self, "_rain_on", None) == (cv, w, h, "xmas"):
+            return
+        self._stop_banner_rain()
+        self._rain_on = (cv, w, h, "xmas")
+        self._banner_snowfall = Snowfall(cv, (bd, bd, bd + w, bd + h), on_top="label",
+                                         pause_when=lambda: self.root.state() == "withdrawn"
+                                         or not cv.winfo_ismapped())
+
+    def _banner_snow(self, cv, bd, w, h):
+        """Christmas: a snowy night. Sky, a moon, snowy hills, a row of pines, one little house lit up with
+        far too many lights, a string of lights along the top, and snow falling over it all."""
+        sf = getattr(self, "_banner_snowfall", None)
+        if sf is not None and sf.alive and getattr(self, "_rain_on", None) == (cv, w, h, "snow"):
+            return
+        self._stop_banner_rain()
+        self._rain_on = (cv, w, h, "snow")
+        x0, y0 = bd, bd
+        rnd = random.Random(1225)                      # the same scene every time
+        tg = ("rain", "scene")
+        bands = 28                                      # night sky: deep navy down to a pine-tinted haze
+        for i in range(bands):
+            t = i / (bands - 1)
+            cv.create_rectangle(x0, y0 + h * i / bands, x0 + w, y0 + h * (i + 1) / bands + 1, outline="",
+                                fill=_blend("#050b18", "#163246", t), tags=tg)
+        for _ in range(int(w / 14)):                    # stars
+            sx, sy = x0 + rnd.random() * w, y0 + rnd.random() * h * 0.55
+            cv.create_oval(sx, sy, sx + 1.5, sy + 1.5, fill=_blend("#ffffff", "#163246", rnd.random() * 0.6),
+                           outline="", tags=tg)
+        mx, my, mr = x0 + w * 0.86, y0 + h * 0.30, max(8, h * 0.13)      # the moon and its glow
+        for i in range(14):                             # a soft glow: many faint rings, big to small
+            k = 3.4 - i * (2.3 / 13)
+            a = 0.975 - (i / 13) ** 1.6 * 0.2
+            cv.create_oval(mx - mr * k, my - mr * k, mx + mr * k, my + mr * k, outline="",
+                           fill=_blend("#fff6d8", _blend("#050b18", "#163246", 0.3), a), tags=tg)
+        cv.create_oval(mx - mr, my - mr, mx + mr, my + mr, fill="#fff3cf", outline="", tags=tg)
+
+        def hills(base, amp, col, n=7):
+            pts = [x0, y0 + h]
+            for i in range(n + 1):
+                pts += [x0 + w * i / n, y0 + base - amp * rnd.random()]
+            pts += [x0 + w, y0 + h]
+            cv.create_polygon(*pts, smooth=True, fill=col, outline="", tags=tg)
+        hills(h * 0.66, h * 0.12, "#6d8197")
+        hills(h * 0.78, h * 0.10, "#a9bccd")
+
+        def pine(px_, base, ht, col):
+            wd = ht * 0.42
+            for i, f in enumerate((1.0, 0.78, 0.55)):
+                top = base - ht * (0.38 + 0.25 * i) - ht * 0.25
+                cv.create_polygon(px_, top, px_ - wd * f, base - ht * 0.22 * i, px_ + wd * f,
+                                  base - ht * 0.22 * i, fill=col, outline="", tags=tg)
+                cv.create_polygon(px_, top, px_ - wd * f * 0.35, top + ht * 0.12, px_ + wd * f * 0.35,
+                                  top + ht * 0.12, fill="#e8f0f6", outline="", tags=tg)        # snow on the tips
+            cv.create_rectangle(px_ - ht * 0.04, base, px_ + ht * 0.04, base + ht * 0.08, fill="#1b130c",
+                                outline="", tags=tg)
+        hx = x0 + w * 0.64                              # the house that went overboard on lights
+        hb = y0 + h * 0.86
+        hw_, hh = h * 0.42, h * 0.24
+        for i in range(int(w / 60)):                    # back row of pines
+            tx = x0 + (i + rnd.random() * 0.6) * w / int(w / 60)
+            if abs(tx - hx) < hw_ * 0.9:
+                continue
+            pine(tx, y0 + h * 0.80, h * (0.22 + rnd.random() * 0.12), "#163a26")
+        cv.create_rectangle(x0, y0 + h * 0.86, x0 + w, y0 + h, fill="#dfe8f0", outline="", tags=tg)  # snow
+        cv.create_rectangle(hx - hw_ / 2, hb - hh, hx + hw_ / 2, hb, fill="#3a2418", outline="", tags=tg)
+        cv.create_polygon(hx - hw_ / 2 - hh * 0.25, hb - hh, hx, hb - hh * 1.9, hx + hw_ / 2 + hh * 0.25,
+                          hb - hh, fill="#2a1a12", outline="", tags=tg)
+        cv.create_polygon(hx - hw_ / 2 - hh * 0.25, hb - hh, hx, hb - hh * 1.9, hx + hw_ / 2 + hh * 0.25,
+                          hb - hh, hx + hw_ / 2 + hh * 0.1, hb - hh * 1.05, hx, hb - hh * 1.75,
+                          hx - hw_ / 2 - hh * 0.1, hb - hh * 1.05, fill="#eef4f8", outline="", tags=tg)  # snowy roof
+        for wx in (-0.28, 0.28):
+            cv.create_rectangle(hx + hw_ * wx - hh * 0.16, hb - hh * 0.72, hx + hw_ * wx + hh * 0.16,
+                                hb - hh * 0.36, fill="#ffcf6b", outline="#5a3a20", tags=tg)
+        cv.create_rectangle(hx - hh * 0.13, hb - hh * 0.62, hx + hh * 0.13, hb, fill="#5c1a20", outline="",
+                            tags=tg)
+        for i in range(int(w / 110)):                   # front row of pines
+            tx = x0 + (i + 0.2 + rnd.random() * 0.6) * w / int(w / 110)
+            if abs(tx - hx) < hw_ * 0.8:
+                continue
+            pine(tx, y0 + h * 0.93, h * (0.32 + rnd.random() * 0.14), "#0c2416")
+        lr = max(2, px(3))
+        roof = [(hx - hw_ / 2 - hh * 0.25, hb - hh, hx, hb - hh * 1.9), (hx, hb - hh * 1.9,
+                hx + hw_ / 2 + hh * 0.25, hb - hh), (hx - hw_ / 2, hb - hh, hx - hw_ / 2, hb),
+                (hx + hw_ / 2, hb - hh, hx + hw_ / 2, hb), (hx - hw_ / 2, hb - hh * 0.98, hx + hw_ / 2, hb - hh * 0.98)]
+        tc, tb = swag(x0 + px(4), x0 + w - px(4), y0 + px(2), px(150), px(9))
+        self._banner_lights = _Both(LightString(cv, roof, spacing=px(9), size=max(2, lr - 1), tag="rain",
+                                                glow_bg="#2a1a12"),
+                                    BulbString(cv, tc, tb, tag="rain", start=2))
+        self._banner_snowfall = Snowfall(cv, (x0, y0, x0 + w, y0 + h), on_top="label",
+                                         pause_when=lambda: self.root.state() == "withdrawn"
+                                         or not cv.winfo_ismapped())
 
     def _banner_rain(self, cv, bd, w, h):
         """Falling code behind your character's name: the very same code as the spoon (same characters, font,
         size and fading trails), in the theme's code colours. It pauses while the window is hidden."""
         r = getattr(self, "_banner_matrix", None)
-        if r is not None and r.alive and getattr(self, "_rain_on", None) == (cv, w, h):
+        if r is not None and r.alive and getattr(self, "_rain_on", None) == (cv, w, h, "matrix"):
             return                                   # already falling: a refresh doesn't restart it
         self._stop_banner_rain()
-        self._rain_on = (cv, w, h)
+        self._rain_on = (cv, w, h, "matrix")
         rc = RAIN_COLS or (MAGENTA,)
         self._banner_matrix = MatrixRain(
             cv, (bd, bd, bd + w, bd + h), rc[0], accent2=rc[1] if len(rc) > 1 else None, click_stops=False, calm=True,
@@ -4001,6 +4731,8 @@ class App:
         cv.pack(side="left", fill="both", expand=True)
         inner = ttk.Frame(cv, padding=padding)
         win = cv.create_window((0, 0), window=inner, anchor="nw")
+        if FESTIVE:
+            self._page_lights(inner)
         inner._host, host._inner = host, inner
         if not hasattr(self, "_scrollers"):
             self._scrollers = []
@@ -4033,6 +4765,24 @@ class App:
                 # Tk's combobox turns the wheel into "pick the next value". Scroll the page instead.
                 self.root.bind_class("TCombobox", ev, self._combo_wheel)
         return inner
+
+    def _page_lights(self, page):
+        """Christmas: a string of twinkling lights along the top of a page (drawn again when it's resized)."""
+        strip = tk.Canvas(page, height=px(38), bg=BG, highlightthickness=0, bd=0)
+        strip.pack(side="top", fill="x", pady=(0, px(2)))
+        state = {"w": 0, "lights": None}
+
+        def draw(e=None):
+            w = strip.winfo_width()
+            if w <= 20 or w == state["w"]:
+                return
+            state["w"] = w
+            if state["lights"] is not None:
+                state["lights"].stop()
+            strip.delete("all")
+            cords, bulbs = swag(px(4), w - px(4), px(3), px(120), px(6))
+            state["lights"] = BulbString(strip, cords, bulbs, tag="pl", start=random.randint(0, 5))
+        strip.bind("<Configure>", draw)
 
     def _size_scrollers(self):
         """Ask for each page's full size (so the window can fit it), capped to the screen: past that, it scrolls."""

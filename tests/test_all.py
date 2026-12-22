@@ -1170,7 +1170,7 @@ check("default battle banner ships as a 2824×300 PNG",
       and int.from_bytes(_hdr[20:24], "big") == 300)
 import exile_advisor as _ea20  # noqa: E402
 check("Background picture choices: theme's own, battle, ruins, falling code, mine, none",
-      list(_ea20.BG_CHOICES) == ["theme", "example", "ruins", "matrix", "mine", "none"]
+      list(_ea20.BG_CHOICES) == ["theme", "example", "ruins", "matrix", "xmas", "snow", "mine", "none"]
       and _ea20.EXAMPLE_BG.endswith("default_battle.png") and _ea20.RUINS_BG.endswith("example_ruins.png"))
 
 
@@ -1288,5 +1288,69 @@ if _Im20 is not None:              # needs Pillow and numpy (not needed to run t
           _lum20("frame_bl@200.png") <= _lum20("frame_tl@200.png") + 4      # the bottom rail itself is a touch brighter
           and _lum20("frame_br@200.png") <= _lum20("frame_tr@200.png") + 4
           and all(_seam20(sc_) <= 6 for sc_ in ("", "@200", "@300")))
+check("Christmas theme: its own frame (every piece), lights, and the snowy banner",
+      th20.THEMES["Christmas"].get("festive") is True and th20.THEMES["Christmas"].get("banner") == "xmas"
+      and th20.frame_of(th20.THEMES["Christmas"]) == "christmas"
+      and all(os.path.isfile(os.path.join(_fd, "christmas", f_ + ".png")) for f_ in
+              ("crest_top", "crest_bottom", "edge_t", "edge_b", "edge_l", "edge_r",
+               "frame_tl", "frame_tr", "frame_bl", "frame_br"))
+      and "snow" in _ea20.BG_CHOICES and "class BulbString" in _src20 and "class Snowfall" in _src20)
+check("Christmas pictures: the cabin and the ruins are there, wide enough for 4K without Pillow, one picked per start",
+      all(os.path.isfile(p_) for p_ in _ea20.XMAS_BGS)
+      and _ea20.xmas_picture() in _ea20.XMAS_BGS + [_ea20.EXAMPLE_BG]
+      and _ea20.xmas_picture() == _ea20.xmas_picture()
+      and "_banner_flakes" in _src20)
+try:
+    from PIL import Image as _ImX20
+    check("Christmas pictures are 2824 px wide (like the battle banner)",
+          all(_ImX20.open(p_).size[0] == 2824 for p_ in _ea20.XMAS_BGS))
+except ImportError:
+    pass
+_lj20 = json.load(open(os.path.join(os.path.dirname(HERE), "assets", "lights", "bulbs.json")))
+check("Christmas bulbs: a sprite sheet for every UI size, six colours lit and unlit, hanging three ways",
+      len(_lj20["colours"]) == 6 and _lj20["angles"] == [135, 180, 225]
+      and all(os.path.isfile(os.path.join(os.path.dirname(HERE), "assets", "lights", f"bulbs@{p_}.png"))
+              for p_ in (100, 125, 150, 175, 200, 250, 300)))
+_xd20 = os.path.join(_fd, "christmas")
+_xj20 = json.load(open(os.path.join(_xd20, "frame.json"), encoding="utf-8"))
+check("Christmas frame is the photo-real picture: repeating rail sections, both skulls, unlit bulbs, every size",
+      _xj20.get("photo") is True and _xj20.get("tile") is True
+      and all(os.path.isfile(os.path.join(_xd20, f"{f_}{'' if p_ == 100 else '@' + str(p_)}.png"))
+              for f_ in ("edge_t2", "edge_b2", "bulbs_col") for p_ in (100, 125, 150, 175, 200, 250, 300))
+      and all(str(p_) in _xj20["sizes"] and _xj20["sizes"][str(p_)]["title_band"] > 0
+              and _xj20["bulbs"][str(p_)] and _xj20["bulb_row"][str(p_)] > 0 for p_ in (100, 125, 150, 175, 200, 250, 300))
+      and len(_xj20["colours"]) == 5
+      and os.path.isfile(os.path.join(os.path.dirname(HERE), "tools", "art", "christmas_frame_src.png")))
+# the frame drawn for real at a couple of window sizes: every repeat section lands, bulbs found to twinkle
+import tkinter as _tk20  # noqa: E402
+try:
+    _xr20 = _tk20.Tk()
+    _xr20.withdraw()
+except _tk20.TclError:
+    _xr20 = None
+if _xr20 is not None:
+    _ea20.set_frame_style("christmas")
+    _xc20 = _tk20.Canvas(_xr20, width=1600, height=1000)
+    _xm20 = _ea20.frame_metrics()["margin"]
+    _xk20, _xl20 = _ea20.draw_photo_frame(_xc20, 1600, _xm20, _xm20 + 20, 1600 - _xm20, 1000 - _xm20 - 30, _xm20)
+    _xk20b, _xl20b = _ea20.draw_photo_frame(_xc20, 700, _xm20, _xm20 + 20, 700 - _xm20, 500 - _xm20 - 30, _xm20)
+    _xt20 = _ea20.PhotoTwinkle(_xc20, _xl20)
+    check("photo frame draws its six repeating sections and finds bulbs to twinkle (big and small windows)",
+          _xk20 is not None and len(_xk20) == 6 + len(_xl20) and len(_xl20) > len(_xl20b) > 10
+          and _xt20.alive and len(_xt20.items) == len(_xl20) and 0 <= _xt20.dud < len(_xt20.items)
+          and _ea20.photo_frame())
+    _xt20.stop()
+    _src_t20 = _ea20._img("edge_t2.png")
+    _r20t, _off20 = _ea20._tile_img(_src_t20, 500, 20, end=True)
+    check("a section lined up with its right end: the last copy finishes exactly at the end",
+          _r20t.width() == 500 and _off20 == (-500) % _src_t20.width())
+    _ea20.set_frame_style("poe2")
+    check("the game's frame isn't a photo frame (it stretches, as before)", not _ea20.photo_frame())
+    _xr20.destroy()
+_c20, _b20w = _ea20.wrap_rail(0, 460, 30, 5, 46, True, 0)
+check("lights wound round a rail: one bulb per turn on the outer edge, pointing out", len(_b20w) == 11
+      and all(b_[1] == 5 for b_ in _b20w) and {b_[2] for b_ in _b20w} == {330, 30} and len(_c20) == 10)
+check("Christmas lines are ours (no film titles or character names)",
+      not any(w_ in " ".join(_ea20.App.XMAS_LINES).lower() for w_ in ("ralphie", "griswold", "clark", "red ryder")))
 print(f"\n{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

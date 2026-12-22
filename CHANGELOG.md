@@ -4,6 +4,29 @@ All notable changes to Exile Advisor are listed here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [1.21.0-beta] - 2026-12-21
+
+### Added
+- **Christmas theme** (Settings → Theme):
+  - Pine green and gold with cranberry red and snow-white text, in a **photo-real frame**: a gilt frame
+    dusted with snow, wrapped in real-looking C9 bulbs on a green cord, with a Santa-hat skull top and
+    bottom. The frame is cut from one picture; its rail sections repeat seamlessly so it fits any window
+    size, and it comes pre-made for every UI size (no Pillow needed).
+  - **The bulbs twinkle:** now and then a few switch off for a moment, and one dud never behaves. Their
+    colours are shuffled each start (red, orange, gold, green, blue; never two the same in a row), so the
+    repeating rail doesn't repeat its colours.
+  - The window title sits just inside the frame, under the bulbs, so nothing covers it.
+  - **Every page** gets its own string of lights, hung in loops along the top, using bulbs cut from the
+    same picture so they match the frame.
+  - **The Home banner is a Christmas picture with snow falling over it**, a different one each start: a
+    snowed-in cabin under the moon, a hooded exile by a campfire in winter ruins under the northern lights,
+    or the battle banner in a snowstorm. Pick them for any theme in Settings → Background picture
+    (*Christmas pictures*). The drawn snowy night (stars, moon, a little house with far too many lights) is
+    still there too (*Snowy night*).
+  - **Holiday lines** take turns in the banner's corner, a few of them nods to a couple of holiday film
+    favourites (a kid and his BB gun, a dad and his 25,000 lights). Our own words.
+- Gone the moment you pick another theme. The animations pause while the window is hidden.
+
 ## [1.20.0-beta] - 2026-12-20
 
 ### Added

@@ -157,6 +157,17 @@ THEMES = {
         "accent_dim": "#1c2450", "band": "#15131c", "title": "#e6dcff", "title_glow": "#3a2a5a",
         "hover": "#26232e", "frame": "oilslick", "rain": "#6a8cff", "rain2": "#ff4fc8",
     },
+    # Christmas (Dec 2026): pine green and gold with cranberry red, snow-white text. "festive": the frame is
+    # wrapped in twinkling lights (far too many of them, and one bulb that won't behave), every page gets a
+    # string of lights along its top, and the Home banner is one of the Christmas pictures in falling snow ("xmas").
+    "Christmas": {
+        "bg": "#0f1f17", "bg2": "#13281d", "bg3": "#1e3a2a", "field": "#08140d", "trim": "#c9a227",
+        "trim_dim": "#4d3d14", "heading": "#f2c14e", "text": "#f4f1e8", "dim": "#a8bcae", "faint": "#61786a",
+        "rule": "#24442f", "mods": "#9fd3ff", "accent": "#e63946", "accent_soft": "#ffd166",
+        "accent_dim": "#5c1a20", "band": "#1b3a29", "title": "#fff3d6", "title_glow": "#a3122a",
+        "hover": "#2b4d38", "frame": "christmas", "banner": "xmas", "festive": True,
+        "rain": "#ffffff", "rain2": "#e63946",
+    },
 }
 DEFAULT = "Grim Iron"
 RENAMED = {"Fuzz Synth": "Synthwave", "Fuzz Synthwave": "Synthwave", "Fuzz Obsidian": "Obsidian",

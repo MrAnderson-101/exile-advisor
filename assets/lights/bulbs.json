@@ -1,0 +1,18 @@
+{
+ "colours": [
+  "red",
+  "gold",
+  "green",
+  "blue",
+  "orange",
+  "pink"
+ ],
+ "angles": [
+  135,
+  180,
+  225
+ ],
+ "base": 46,
+ "rows": "colour x (lit, unlit)",
+ "from": "tools/art/christmas_frame_src.png"
+}

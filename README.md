@@ -129,7 +129,7 @@ The **Cosmetics** tab is a checklist of what you own and want, shared by PoE1 an
 ## Home banner picture
 The Home tab shows your character over a banner picture: a sorcerer battle by default (no game art; the Fuzz theme uses falling code), with *ruins at dusk* as another pick. **Settings → Background picture** also lets you use your own picture, falling code (animated) or none.
 
-**Fuzz theme:** Steam friends-list colours with a gunmetal frame whose skulls are made of green code. Pick it in Settings → Theme. Synthwave (hot pink skulls) and Toxic (lime and pink skulls) are lit on a gloss-black frame; Obsidian (gloss black) and The Void (rainbow black glass) sit in the same list. Your picture stays on your PC.
+**Fuzz theme:** Steam friends-list colours with a gunmetal frame whose skulls are made of green code. Pick it in Settings → Theme. Synthwave (hot pink skulls) and Toxic (lime and pink skulls) are lit on a gloss-black frame; Christmas puts the window in a photo-real snowy gilt frame wrapped in twinkling C9 bulbs, with a different Christmas picture on the Home banner each start, in falling snow; Obsidian (gloss black) and The Void (rainbow black glass) sit in the same list. Your picture stays on your PC.
 
 ## Several characters
 Each character keeps its own gear, skills and stats. Exile Advisor switches by itself when the game log shows you on another character, and you can switch by hand on **My gear → Character**.

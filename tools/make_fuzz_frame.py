@@ -34,6 +34,8 @@ SKULL_CODE = True  # draw code digits on the skulls
 def tint(a):
     if MODE == "obsidian":
         return obsidian(a)
+    if MODE == "pine":
+        return pine(a)
     if MODE == "oilslick":
         return oilslick(a)
     return steel(a)
@@ -83,6 +85,19 @@ def obsidian(a):
     v = body + refl + spec
     rgb = v[..., None] * np.array([0.92, 0.95, 1.0])          # the faintest cool cast, like a studio light
     return np.clip(rgb, 0, 1) * 255
+
+
+def pine(a):
+    """Christmas: deep evergreen lacquer with gilded edges, like a glossy green bauble with gold trim. The
+    shadows are pine green, the curves catch a lighter green, and the raised edges shine gold."""
+    raw = (0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2])
+    lum = np.asarray(Image.fromarray(np.clip(raw, 0, 255).astype(np.uint8), "L")
+                     .filter(ImageFilter.GaussianBlur(max(0.8, a.shape[1] / 260)))).astype(float) / 255
+    lum = np.clip(lum * 1.65, 0, 1)
+    body = (lum ** 1.3 * 0.34)[..., None] * np.array([0.12, 0.34, 0.20])        # pine green
+    refl = (np.clip((lum - 0.25) / 0.45, 0, 1) ** 1.8 * 0.30)[..., None] * np.array([0.32, 0.55, 0.36])
+    spec = (np.clip((lum - 0.55) / 0.45, 0, 1) ** 1.2 * 1.05)[..., None] * np.array([1.0, 0.80, 0.40])  # gold
+    return np.clip(body + refl + spec, 0, 1) * 255
 
 
 def steel(a):
@@ -191,6 +206,7 @@ def code_skull(rgba, scale_pct, name="crest_top"):
 
 
 # folder -> (code colour, hot digit colour, metal, code on the skulls?)
+# (The Christmas frame is a photo-real picture now: tools/make_xmas_photo_frame.py.)
 VARIANTS = {"fuzz": ((59, 233, 177), (213, 244, 177), "steel", True),          # Fuzz: code-green skulls
             "synthwave": (None, None, "obsidian", False),                      # Synthwave: hot pink skulls
             "toxic": (None, None, "obsidian", False),                          # Toxic: lime-to-pink skulls
@@ -202,7 +218,8 @@ VARIANTS = {"fuzz": ((59, 233, 177), (213, 244, 177), "steel", True),          #
 # is red (the dome) and melts into the metal around it, and the rest of the skull stays readable metal.
 # (edge colour, centre colour): the centre of the glow takes the second colour.
 SKULL_GLOW = {"synthwave": ((255, 79, 176), (255, 120, 200)),      # Synthwave: hot pink (#ff4fb0) throughout
-              "toxic": ((255, 62, 165), (198, 255, 61))}           # Toxic: acid lime core, hot pink rim
+              "toxic": ((255, 62, 165), (198, 255, 61)),           # Toxic: acid lime core, hot pink rim
+              "christmas": ((190, 20, 36), (235, 52, 60))}         # Christmas: cranberry red
 NAME = ""
 
 
@@ -210,7 +227,7 @@ def glow_skull(a, colours):
     """Recolour a PoE2 crest: its brown metal becomes dark gunmetal (black further out, matching the frame),
     and its red skull dome becomes `colours`, using the art's own red as the mask, softened, so the colour
     fades into the metal exactly where the original red fades into brown."""
-    base = obsidian(a.astype(float))
+    base = tint(a.astype(float))
     r, g, b = (a[..., i].astype(float) for i in range(3))
     red = np.clip((0.55 - g / (r + 1)) / 0.25, 0, 1) * np.clip((r - 25) / 60, 0, 1)
     h, w = a.shape[:2]

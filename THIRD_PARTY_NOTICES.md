@@ -44,6 +44,14 @@ Noncommercial 1.0.0, see LICENSE).
 (this project's code, MIT). It contains no game art. A picture you choose yourself in Settings is copied only
 into your own data folder and is never part of Exile Advisor.
 
+## Christmas frame and bulbs
+`tools/art/christmas_frame_src.png` is AI-generated art made for this project by its owner. The Christmas
+frame pieces (`assets/frames/christmas/`) and light bulbs (`assets/lights/`) are cut from it by
+`tools/make_xmas_photo_frame.py` and `tools/make_xmas_photo_bulbs.py`. It contains no game art and is covered
+by this project's licence (PolyForm Noncommercial 1.0.0, see LICENSE).
+`assets/backgrounds/xmas_cabin.png` and `xmas_ruins.png` (the Christmas banners) are AI-generated art made
+for this project by its owner, under the same terms, with no game art.
+
 ## Look it up notes and Build Plan
 The notes in `advisor_lookup.py` are written in this project's own words from public facts and link to their
 sources (the PoE2 community wiki, ConquestCapped, Maxroll). No wiki text is copied. Path of Building codes are
